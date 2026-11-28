@@ -1,0 +1,98 @@
+{
+  "properties": [
+    {
+      "name": "management.health.groovybase.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Whether to enable the groovybase health check.",
+      "defaultValue": true
+    },
+    {
+      "name": "groovybase.locations",
+      "defaultValue": [
+        "classpath*:/groovybase/*.groovy"
+      ]
+    }
+  ],
+  "hints": [
+    {
+      "name": "groovybase.mode",
+      "values": [
+        {
+          "value": "auto",
+          "description": "Run the scripts inside the application after it has started."
+        },
+        {
+          "value": "run-once",
+          "description": "Start without a web server, run the scripts and exit with an exit code (for jobs)."
+        },
+        {
+          "value": "off",
+          "description": "Do not run any scripts."
+        }
+      ]
+    },
+    {
+      "name": "groovybase.checksum-mismatch",
+      "values": [
+        {
+          "value": "fail",
+          "description": "A modified, already executed versioned script fails the run."
+        },
+        {
+          "value": "warn",
+          "description": "A modified, already executed versioned script is only logged. It is not executed again."
+        }
+      ]
+    },
+    {
+      "name": "groovybase.fail-action",
+      "values": [
+        {
+          "value": "exit",
+          "description": "Shut the application down with a non-zero exit code (System.exit)."
+        },
+        {
+          "value": "stay-unready",
+          "description": "Keep the application running, but not ready to accept traffic."
+        },
+        {
+          "value": "exception",
+          "description": "Throw a GroovyBaseFailedException; during startup the application fails to start."
+        },
+        {
+          "value": "error",
+          "description": "Throw a GroovyBaseFailedError (a java.lang.Error); during startup the application fails to start."
+        }
+      ]
+    },
+    {
+      "name": "groovybase.dependencies-on-timeout",
+      "values": [
+        {
+          "value": "fail",
+          "description": "The run fails."
+        },
+        {
+          "value": "skip",
+          "description": "No script is executed in this start; the scripts are tried again on the next start."
+        }
+      ]
+    },
+    {
+      "name": "groovybase.trigger-event",
+      "providers": [
+        {
+          "name": "class-reference"
+        }
+      ]
+    },
+    {
+      "name": "groovybase.locations",
+      "values": [
+        {
+          "value": "classpath*:/groovybase/*.groovy"
+        }
+      ]
+    }
+  ]
+}
