@@ -73,8 +73,8 @@ class LocalStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void applicationWithoutDatabaseKeepsItsChangelogInALocalFile() {
-        hookScript("V1__one.groovy", "one");
-        hookScript("V2__two.groovy", "two");
+        hookScript("one.groovy", "one");
+        hookScript("two.groovy", "two");
 
         ConfigurableApplicationContext first = start(NO_DATA_SOURCE, localDirProperty());
 
@@ -85,7 +85,7 @@ class LocalStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(exitCodes(first)).isEmpty();
         assertThat(hooks().events()).containsExactly("one jdbc=false tx=false", "two jdbc=false tx=false");
         assertThat(this.localDir.resolve("groovybase.mv.db")).isRegularFile();
-        assertThat(localChangelog()).containsOnlyKeys("V:1", "V:2");
+        assertThat(localChangelog()).containsOnlyKeys("P:one.groovy", "P:two.groovy");
         first.close();
 
         // The next start finds the file and has nothing to do; a new script is the only one that runs.
@@ -94,42 +94,42 @@ class LocalStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(state(second).executed()).isZero();
         second.close();
 
-        hookScript("V3__three.groovy", "three");
+        hookScript("three.groovy", "three");
         ConfigurableApplicationContext third = start(NO_DATA_SOURCE, localDirProperty());
         assertThat(state(third).executed()).isEqualTo(1);
         assertThat(hooks().events()).containsExactly("one jdbc=false tx=false", "two jdbc=false tx=false",
                 "three jdbc=false tx=false");
-        assertThat(localChangelog()).containsOnlyKeys("V:1", "V:2", "V:3");
+        assertThat(localChangelog()).containsOnlyKeys("P:one.groovy", "P:two.groovy", "P:three.groovy");
     }
 
     @Test
     void failedScriptOfAnApplicationWithoutDatabaseIsRecordedAndRetried() {
-        script("V1__one.groovy", HOOKS + ".record('attempt')\nthrow new IllegalStateException('not yet')\n");
+        script("one.groovy", HOOKS + ".record('attempt')\nthrow new IllegalStateException('not yet')\n");
 
         ConfigurableApplicationContext first = start(NO_DATA_SOURCE, localDirProperty());
 
         assertThat(exitCodes(first)).containsExactly(ExitCodes.SCRIPT_FAILED);
-        assertThat(localChangelog().get("V:1").status()).isEqualTo(ExecutionStatus.FAILED);
-        assertThat(localChangelog().get("V:1").errorMessage()).contains("not yet");
+        assertThat(localChangelog().get("P:one.groovy").status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(localChangelog().get("P:one.groovy").errorMessage()).contains("not yet");
         first.close();
 
-        script("V1__one.groovy", HOOKS + ".record('fixed')\n");
+        script("one.groovy", HOOKS + ".record('fixed')\n");
         ConfigurableApplicationContext second = start(NO_DATA_SOURCE, localDirProperty());
 
         assertThat(exitCodes(second)).isEmpty();
         assertThat(hooks().events()).containsExactly("attempt", "fixed");
-        assertThat(localChangelog().get("V:1").status()).isEqualTo(ExecutionStatus.SUCCESS);
-        assertThat(localChangelog().get("V:1").execCount()).isEqualTo(2);
+        assertThat(localChangelog().get("P:one.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
+        assertThat(localChangelog().get("P:one.groovy").execCount()).isEqualTo(2);
     }
 
     @Test
     void localStoreCanBeForcedAndScriptsStillWorkOnTheDatabaseOfTheApplication() {
-        script("V1__one.groovy", """
+        script("one.groovy", """
                 import org.springframework.transaction.support.TransactionSynchronizationManager
                 jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)',
                         'one tx=' + TransactionSynchronizationManager.isActualTransactionActive())
                 """);
-        script("V2__two.groovy", """
+        script("two.groovy", """
                 jdbc.update("INSERT INTO EVENTS (MESSAGE) VALUES ('two - must be rolled back')")
                 throw new IllegalStateException('role ADMIN is missing')
                 """);
@@ -139,9 +139,9 @@ class LocalStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(context.getBean(GroovyBaseStore.class).type()).isEqualTo(StoreType.LOCAL);
         assertThat(exitCodes(context)).containsExactly(ExitCodes.SCRIPT_FAILED);
         assertThat(events(context)).containsExactly("one tx=true");
-        assertThat(localChangelog()).containsOnlyKeys("V:1", "V:2");
-        assertThat(localChangelog().get("V:1").status()).isEqualTo(ExecutionStatus.SUCCESS);
-        assertThat(localChangelog().get("V:2").status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(localChangelog()).containsOnlyKeys("P:one.groovy", "P:two.groovy");
+        assertThat(localChangelog().get("P:one.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
+        assertThat(localChangelog().get("P:two.groovy").status()).isEqualTo(ExecutionStatus.FAILED);
         // Nothing of groovybase in the database of the application.
         assertThat(new JdbcTemplate(context.getBean(DataSource.class)).queryForObject(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME IN ('GB_CHANGELOG', 'GB_LOCK')",
@@ -150,12 +150,12 @@ class LocalStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void defaultStoreOfAnApplicationWithADatabaseIsItsDatabase() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start(localDirProperty());
 
         assertThat(context.getBean(GroovyBaseStore.class).type()).isEqualTo(StoreType.JDBC);
-        assertThat(changelogIds(context)).containsExactly("V:1");
+        assertThat(changelogIds(context)).containsExactly("P:one.groovy");
         assertThat(this.localDir).doesNotExist();
     }
 }

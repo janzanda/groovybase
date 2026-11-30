@@ -37,7 +37,6 @@ import cz.groovybase.lock.LockHandle;
 import cz.groovybase.lock.MigrationLock;
 import cz.groovybase.script.MigrationScript;
 import cz.groovybase.script.ScriptCatalog;
-import cz.groovybase.script.ScriptOrder;
 import cz.groovybase.script.ScriptType;
 import cz.groovybase.script.ScriptValidationException;
 import cz.groovybase.testsupport.CapturedLog;
@@ -94,11 +93,17 @@ class GroovyBaseRunnerTest {
     }
 
     private static MigrationScript script(String fileName, String content) {
-        return MigrationScript.of(fileName, "test:" + fileName, content);
+        return MigrationScript.of(fileName, "test:" + fileName, content, false);
     }
 
     private static MigrationScript event(String fileName, String message) {
         return script(fileName, "jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', '" + message + "')");
+    }
+
+    /** A script that is executed again whenever it changes. */
+    private static MigrationScript repeatableEvent(String fileName, String message) {
+        return MigrationScript.of(fileName, "test:" + fileName,
+                "jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', '" + message + "')", true);
     }
 
     private GroovyBaseRunner runner(MigrationScript... scripts) {
@@ -133,16 +138,16 @@ class GroovyBaseRunnerTest {
     }
 
     @Test
-    void executesScriptsInVersionOrderAndRecordsThem() {
-        MigrationResult result = runner(event("R__refresh.groovy", "repeatable"), event("V10__c.groovy", "ten"),
-                event("V2__b.groovy", "two"), event("V1__a.groovy", "one")).run();
+    void executesScriptsInTheGivenOrderAndRecordsThem() {
+        MigrationResult result = runner(event("a.groovy", "one"), event("b.groovy", "two"), event("c.groovy", "ten"),
+                repeatableEvent("refresh.groovy", "repeatable")).run();
 
         assertThat(result.isSuccess()).isTrue();
-        assertThat(result.executedScripts()).containsExactly("V1__a.groovy", "V2__b.groovy", "V10__c.groovy",
-                "R__refresh.groovy");
+        assertThat(result.executedScripts()).containsExactly("a.groovy", "b.groovy", "c.groovy",
+                "refresh.groovy");
         assertThat(events()).containsExactly("one", "two", "ten", "repeatable");
         Map<String, ChangelogEntry> entries = this.changelog.findAll();
-        assertThat(entries).containsOnlyKeys("V:1", "V:2", "V:10", "R:refresh");
+        assertThat(entries).containsOnlyKeys("P:a.groovy", "P:b.groovy", "P:c.groovy", "P:refresh.groovy");
         assertThat(entries.values()).allSatisfy(entry -> {
             assertThat(entry.status()).isEqualTo(ExecutionStatus.SUCCESS);
             assertThat(entry.execCount()).isEqualTo(1);
@@ -157,37 +162,37 @@ class GroovyBaseRunnerTest {
     }
 
     @Test
-    void executesScriptsOfAListedCatalogInTheListedOrder() {
-        MigrationScript ten = event("V10__c.groovy", "ten");
-        MigrationScript repeatable = event("R__refresh.groovy", "repeatable");
-        MigrationScript one = event("V1__a.groovy", "one");
+    void scriptAddedAtTheFrontRunsWithoutRunningTheOthersAgain() {
+        MigrationScript ten = event("c.groovy", "ten");
+        MigrationScript repeatable = repeatableEvent("refresh.groovy", "repeatable");
+        MigrationScript one = event("a.groovy", "one");
 
-        MigrationResult first = listedRunner(ten, repeatable, one).run();
+        MigrationResult first = runner(ten, repeatable, one).run();
 
         assertThat(first.isSuccess()).isTrue();
-        assertThat(first.executedScripts()).containsExactly("V10__c.groovy", "R__refresh.groovy", "V1__a.groovy");
+        assertThat(first.executedScripts()).containsExactly("c.groovy", "refresh.groovy", "a.groovy");
         assertThat(events()).containsExactly("ten", "repeatable", "one");
-        assertThat(this.changelog.findAll()).containsOnlyKeys("V:10", "R:refresh", "V:1");
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:c.groovy", "P:refresh.groovy", "P:a.groovy");
 
         // A script added at the front runs now; nothing that has been executed runs again.
-        MigrationResult second = listedRunner(event("V2__b.groovy", "two"), ten, repeatable, one).run();
+        MigrationResult second = runner(event("b.groovy", "two"), ten, repeatable, one).run();
 
         assertThat(second.isSuccess()).isTrue();
-        assertThat(second.executedScripts()).containsExactly("V2__b.groovy");
+        assertThat(second.executedScripts()).containsExactly("b.groovy");
         assertThat(events()).containsExactly("ten", "repeatable", "one", "two");
     }
 
     @Test
-    void scriptsIdentifiedByTheirPathAreRunAndRecordedUnderTheirPath() {
+    void scriptsAreRunAndRecordedUnderTheirPath() {
         String body = """
                 jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', scriptName)
                 jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', log.name)
                 """;
-        MigrationScript first = MigrationScript.ofPath("1.0/init.groovy", "test:a", body, false);
-        MigrationScript second = MigrationScript.ofPath("1.1/init.groovy", "test:b", body + "// 1.1\n", false);
-        MigrationScript refresh = MigrationScript.ofPath("common/refresh.groovy", "test:c", body, true);
+        MigrationScript first = MigrationScript.of("1.0/init.groovy", "test:a", body, false);
+        MigrationScript second = MigrationScript.of("1.1/init.groovy", "test:b", body + "// 1.1\n", false);
+        MigrationScript refresh = MigrationScript.of("common/refresh.groovy", "test:c", body, true);
 
-        MigrationResult result = listedRunner(first, refresh, second).run();
+        MigrationResult result = runner(first, refresh, second).run();
 
         assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
         assertThat(result.executedScripts()).containsExactly("1.0/init.groovy", "common/refresh.groovy",
@@ -199,27 +204,19 @@ class GroovyBaseRunnerTest {
         assertThat(entries).containsOnlyKeys("P:1.0/init.groovy", "P:common/refresh.groovy", "P:1.1/init.groovy");
         ChangelogEntry entry = entries.get("P:1.0/init.groovy");
         assertThat(entry.type()).isEqualTo(ScriptType.VERSIONED);
-        assertThat(entry.version()).isNull();
         assertThat(entry.description()).isEqualTo("init");
         assertThat(entry.fileName()).isEqualTo("1.0/init.groovy");
         assertThat(entries.get("P:common/refresh.groovy").type()).isEqualTo(ScriptType.REPEATABLE);
 
-        MigrationResult again = listedRunner(first, refresh, second).run();
+        MigrationResult again = runner(first, refresh, second).run();
 
         assertThat(again.isSuccess()).isTrue();
         assertThat(again.executedScripts()).isEmpty();
     }
 
-    private GroovyBaseRunner listedRunner(MigrationScript... scripts) {
-        return new GroovyBaseRunner(ScriptCatalog.of(Arrays.asList(scripts), ScriptOrder.AS_LISTED), this.changelog,
-                jdbcLock("runner"), NO_DEPENDENCIES, List.of(new GroovyScriptExecutor()),
-                new DefaultScriptBindingsFactory(this.context, this.jdbc, this.tx), this.tx,
-                RunnerSettings.defaults(), this.stateHolder);
-    }
-
     @Test
     void scriptHasAccessToContextEnvironmentLoggerJdbcAndTransactions() {
-        MigrationScript script = script("V001__init-roles.groovy", """
+        MigrationScript script = script("init-roles.groovy", """
                 import cz.groovybase.runner.GroovyBaseRunnerTest.Greeter
 
                 def greeter = ctx.getBean(Greeter)
@@ -233,14 +230,14 @@ class GroovyBaseRunnerTest {
         MigrationResult result = runner(script).run();
 
         assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
-        assertThat(events()).containsExactly("Hello, acme!", "V001__init-roles.groovy",
-                "groovybase.script.V001__init-roles", "TransactionTemplate");
+        assertThat(events()).containsExactly("Hello, acme!", "init-roles.groovy",
+                "groovybase.script.init-roles", "TransactionTemplate");
     }
 
     @Test
     void secondRunExecutesNothing() {
-        MigrationScript v1 = event("V1__a.groovy", "one");
-        MigrationScript repeatable = event("R__refresh.groovy", "repeatable");
+        MigrationScript v1 = event("a.groovy", "one");
+        MigrationScript repeatable = repeatableEvent("refresh.groovy", "repeatable");
         runner(v1, repeatable).run();
 
         MigrationResult second = runner(v1, repeatable).run();
@@ -253,40 +250,40 @@ class GroovyBaseRunnerTest {
 
     @Test
     void onlyNewScriptsRunOnTheNextStart() {
-        MigrationScript v1 = event("V1__a.groovy", "one");
+        MigrationScript v1 = event("a.groovy", "one");
         runner(v1).run();
 
-        MigrationResult second = runner(v1, event("V2__b.groovy", "two")).run();
+        MigrationResult second = runner(v1, event("b.groovy", "two")).run();
 
-        assertThat(second.executedScripts()).containsExactly("V2__b.groovy");
+        assertThat(second.executedScripts()).containsExactly("b.groovy");
         assertThat(events()).containsExactly("one", "two");
     }
 
     @Test
     void failingScriptIsRolledBackRecordedAndStopsTheRun() {
-        MigrationScript v1 = event("V1__a.groovy", "one");
-        MigrationScript v2 = script("V2__b.groovy", """
+        MigrationScript v1 = event("a.groovy", "one");
+        MigrationScript v2 = script("b.groovy", """
                 jdbc.update("INSERT INTO EVENTS (MESSAGE) VALUES ('two - must be rolled back')")
                 throw new IllegalStateException('role ADMIN is missing')
                 """);
-        MigrationScript v3 = event("V3__c.groovy", "three");
+        MigrationScript v3 = event("c.groovy", "three");
 
         MigrationResult result = runner(v1, v2, v3).run();
 
         assertThat(result.isFailed()).isTrue();
         assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
-        assertThat(result.failedScript()).isEqualTo("V2__b.groovy");
+        assertThat(result.failedScript()).isEqualTo("b.groovy");
         assertThat(result.error()).isInstanceOf(IllegalStateException.class).hasMessage("role ADMIN is missing");
-        assertThat(result.message()).contains("V2__b.groovy").contains("role ADMIN is missing");
-        assertThat(result.executedScripts()).containsExactly("V1__a.groovy");
+        assertThat(result.message()).contains("b.groovy").contains("role ADMIN is missing");
+        assertThat(result.executedScripts()).containsExactly("a.groovy");
         assertThat(events()).containsExactly("one");
         Map<String, ChangelogEntry> entries = this.changelog.findAll();
-        assertThat(entries).containsOnlyKeys("V:1", "V:2");
-        assertThat(entries.get("V:2").status()).isEqualTo(ExecutionStatus.FAILED);
-        assertThat(entries.get("V:2").errorMessage())
+        assertThat(entries).containsOnlyKeys("P:a.groovy", "P:b.groovy");
+        assertThat(entries.get("P:b.groovy").status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(entries.get("P:b.groovy").errorMessage())
                 .isEqualTo("java.lang.IllegalStateException: role ADMIN is missing");
         assertThat(this.stateHolder.get().phase()).isEqualTo(MigrationPhase.FAILED);
-        assertThat(this.stateHolder.get().failedScript()).isEqualTo("V2__b.groovy");
+        assertThat(this.stateHolder.get().failedScript()).isEqualTo("b.groovy");
         assertThat(this.stateHolder.get().failureKind()).isEqualTo(FailureKind.SCRIPT);
         assertThat(this.jdbc.queryForObject("SELECT LOCKED_BY FROM " + LOCK, String.class)).isNull();
     }
@@ -311,7 +308,7 @@ class GroovyBaseRunnerTest {
     @Test
     void failureWhoseMessageTheChangelogRefusesIsRecordedWithAShortMessage() {
         AtomicInteger attempts = changelogWithErrorColumnOf(600);
-        MigrationScript broken = script("V1__a.groovy", "throw new IllegalStateException('x' * 1500)");
+        MigrationScript broken = script("a.groovy", "throw new IllegalStateException('x' * 1500)");
 
         try (CapturedLog log = new CapturedLog(GroovyBaseRunner.class)) {
             MigrationResult result = runner(broken).run();
@@ -319,12 +316,12 @@ class GroovyBaseRunnerTest {
             assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
             assertThat(result.error()).isInstanceOf(IllegalStateException.class);
             assertThat(attempts).hasValue(2);
-            ChangelogEntry entry = this.changelog.findAll().get("V:1");
+            ChangelogEntry entry = this.changelog.findAll().get("P:a.groovy");
             assertThat(entry.status()).isEqualTo(ExecutionStatus.FAILED);
             assertThat(entry.execCount()).isEqualTo(1);
             assertThat(entry.errorMessage()).hasSize(ChangelogEntry.SHORT_ERROR_LENGTH)
                     .startsWith("java.lang.IllegalStateException: xxx").endsWith("x...");
-            assertThat(log.warningsAbout("V1__a.groovy")).singleElement().asString()
+            assertThat(log.warningsAbout("a.groovy")).singleElement().asString()
                     .contains("cut to 500 characters");
         }
         assertThat(this.jdbc.queryForObject("SELECT LOCKED_BY FROM " + LOCK, String.class)).isNull();
@@ -333,12 +330,12 @@ class GroovyBaseRunnerTest {
     @Test
     void failureThatCannotBeRecordedEvenWithAShortMessageStillEndsTheRunWithTheErrorOfTheScript() {
         AtomicInteger attempts = changelogWithErrorColumnOf(100);
-        MigrationScript broken = script("V1__a.groovy", "throw new IllegalStateException('x' * 1500)");
+        MigrationScript broken = script("a.groovy", "throw new IllegalStateException('x' * 1500)");
 
         MigrationResult result = runner(broken).run();
 
         assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
-        assertThat(result.failedScript()).isEqualTo("V1__a.groovy");
+        assertThat(result.failedScript()).isEqualTo("a.groovy");
         assertThat(result.error()).isInstanceOf(IllegalStateException.class);
         assertThat(attempts).hasValue(2);
         assertThat(this.changelog.findAll()).isEmpty();
@@ -348,7 +345,7 @@ class GroovyBaseRunnerTest {
     @Test
     void recordOfAFailureWithAShortMessageIsNotTriedASecondTime() {
         AtomicInteger attempts = changelogWithErrorColumnOf(20);
-        MigrationScript broken = script("V1__a.groovy", "throw new IllegalStateException('role ADMIN is missing')");
+        MigrationScript broken = script("a.groovy", "throw new IllegalStateException('role ADMIN is missing')");
 
         MigrationResult result = runner(broken).run();
 
@@ -359,19 +356,19 @@ class GroovyBaseRunnerTest {
 
     @Test
     void failedScriptIsRetriedOnTheNextRunAndTheRestFollows() {
-        MigrationScript v1 = event("V1__a.groovy", "one");
-        MigrationScript broken = script("V2__b.groovy", "throw new IllegalStateException('not yet')");
-        MigrationScript v3 = event("V3__c.groovy", "three");
+        MigrationScript v1 = event("a.groovy", "one");
+        MigrationScript broken = script("b.groovy", "throw new IllegalStateException('not yet')");
+        MigrationScript v3 = event("c.groovy", "three");
         runner(v1, broken, v3).run();
         runner(v1, broken, v3).run();
-        assertThat(this.changelog.findAll().get("V:2").execCount()).isEqualTo(2);
+        assertThat(this.changelog.findAll().get("P:b.groovy").execCount()).isEqualTo(2);
 
-        MigrationResult result = runner(v1, event("V2__b.groovy", "two"), v3).run();
+        MigrationResult result = runner(v1, event("b.groovy", "two"), v3).run();
 
         assertThat(result.isSuccess()).isTrue();
-        assertThat(result.executedScripts()).containsExactly("V2__b.groovy", "V3__c.groovy");
+        assertThat(result.executedScripts()).containsExactly("b.groovy", "c.groovy");
         assertThat(events()).containsExactly("one", "two", "three");
-        ChangelogEntry entry = this.changelog.findAll().get("V:2");
+        ChangelogEntry entry = this.changelog.findAll().get("P:b.groovy");
         assertThat(entry.status()).isEqualTo(ExecutionStatus.SUCCESS);
         assertThat(entry.execCount()).isEqualTo(3);
         assertThat(entry.errorMessage()).isNull();
@@ -379,76 +376,76 @@ class GroovyBaseRunnerTest {
 
     @Test
     void failedGroovyAssertAndCompilationErrorAreScriptFailures() {
-        MigrationResult assertion = runner(script("V1__a.groovy", "assert jdbc == null : 'jdbc should be null'"))
+        MigrationResult assertion = runner(script("a.groovy", "assert jdbc == null : 'jdbc should be null'"))
                 .run();
 
         assertThat(assertion.failureKind()).isEqualTo(FailureKind.SCRIPT);
-        assertThat(this.changelog.findAll().get("V:1").errorMessage()).contains("jdbc should be null");
+        assertThat(this.changelog.findAll().get("P:a.groovy").errorMessage()).contains("jdbc should be null");
 
-        MigrationResult compilation = runner(event("V1__a.groovy", "one"), script("V2__b.groovy", "def x = \n )"))
+        MigrationResult compilation = runner(event("a.groovy", "one"), script("b.groovy", "def x = \n )"))
                 .run();
 
         assertThat(compilation.failureKind()).isEqualTo(FailureKind.SCRIPT);
-        assertThat(compilation.failedScript()).isEqualTo("V2__b.groovy");
-        assertThat(this.changelog.findAll().get("V:2").status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(compilation.failedScript()).isEqualTo("b.groovy");
+        assertThat(this.changelog.findAll().get("P:b.groovy").status()).isEqualTo(ExecutionStatus.FAILED);
         assertThat(events()).containsExactly("one");
     }
 
     @Test
     void modifiedExecutedScriptFailsTheRunBeforeAnythingIsExecuted() {
-        runner(event("V1__a.groovy", "one")).run();
+        runner(event("a.groovy", "one")).run();
 
-        MigrationResult result = runner(event("V1__a.groovy", "one modified"), event("V2__b.groovy", "two")).run();
+        MigrationResult result = runner(event("a.groovy", "one modified"), event("b.groovy", "two")).run();
 
         assertThat(result.failureKind()).isEqualTo(FailureKind.VALIDATION);
-        assertThat(result.message()).contains("V1__a.groovy");
+        assertThat(result.message()).contains("a.groovy");
         assertThat(result.executedScripts()).isEmpty();
         assertThat(events()).containsExactly("one");
-        assertThat(this.changelog.findAll()).containsOnlyKeys("V:1");
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy");
     }
 
     @Test
     void modifiedExecutedScriptIsToleratedWithPolicyWarn() {
-        MigrationScript original = event("V1__a.groovy", "one");
+        MigrationScript original = event("a.groovy", "one");
         runner(original).run();
         RunnerSettings warn = settings(ChecksumMismatchPolicy.WARN, true, DependencyTimeoutAction.FAIL,
                 Duration.ofSeconds(5));
 
-        MigrationResult result = runner(warn, NO_DEPENDENCIES, jdbcLock("x"), event("V1__a.groovy", "one modified"),
-                event("V2__b.groovy", "two")).run();
+        MigrationResult result = runner(warn, NO_DEPENDENCIES, jdbcLock("x"), event("a.groovy", "one modified"),
+                event("b.groovy", "two")).run();
 
         assertThat(result.isSuccess()).isTrue();
-        assertThat(result.executedScripts()).containsExactly("V2__b.groovy");
+        assertThat(result.executedScripts()).containsExactly("b.groovy");
         assertThat(events()).containsExactly("one", "two");
         // the changelog keeps the checksum that was really executed
-        assertThat(this.changelog.findAll().get("V:1").checksum()).isEqualTo(original.checksum());
+        assertThat(this.changelog.findAll().get("P:a.groovy").checksum()).isEqualTo(original.checksum());
     }
 
     @Test
     void changedRepeatableScriptRunsAgain() {
-        MigrationScript v1 = event("V1__a.groovy", "one");
-        runner(v1, event("R__refresh.groovy", "refresh 1")).run();
+        MigrationScript v1 = event("a.groovy", "one");
+        runner(v1, repeatableEvent("refresh.groovy", "refresh 1")).run();
 
-        MigrationScript changed = event("R__refresh.groovy", "refresh 2");
-        MigrationResult result = runner(v1, changed, event("V2__b.groovy", "two")).run();
+        MigrationScript changed = repeatableEvent("refresh.groovy", "refresh 2");
+        MigrationResult result = runner(v1, changed, event("b.groovy", "two")).run();
 
-        assertThat(result.executedScripts()).containsExactly("V2__b.groovy", "R__refresh.groovy");
-        assertThat(events()).containsExactly("one", "refresh 1", "two", "refresh 2");
-        ChangelogEntry entry = this.changelog.findAll().get("R:refresh");
+        assertThat(result.executedScripts()).containsExactly("refresh.groovy", "b.groovy");
+        assertThat(events()).containsExactly("one", "refresh 1", "refresh 2", "two");
+        ChangelogEntry entry = this.changelog.findAll().get("P:refresh.groovy");
         assertThat(entry.execCount()).isEqualTo(2);
         assertThat(entry.checksum()).isEqualTo(changed.checksum());
     }
 
     @Test
-    void scriptWithLowerVersionAddedLaterIsStillExecuted() {
-        MigrationScript v1 = event("V1__a.groovy", "one");
-        MigrationScript v3 = event("V3__c.groovy", "three");
+    void scriptListedBeforeAnExecutedOneIsStillExecuted() {
+        MigrationScript v1 = event("a.groovy", "one");
+        MigrationScript v3 = event("c.groovy", "three");
         runner(v1, v3).run();
 
-        MigrationResult result = runner(v1, event("V2__late.groovy", "two"), v3).run();
+        MigrationResult result = runner(v1, event("late.groovy", "two"), v3).run();
 
         assertThat(result.isSuccess()).isTrue();
-        assertThat(result.executedScripts()).containsExactly("V2__late.groovy");
+        assertThat(result.executedScripts()).containsExactly("late.groovy");
         assertThat(events()).containsExactly("one", "three", "two");
     }
 
@@ -460,10 +457,10 @@ class GroovyBaseRunnerTest {
                         scriptName + ' tx=' + TransactionSynchronizationManager.isActualTransactionActive())
                 """;
 
-        runner(script("V1__default.groovy", probe),
-                script("V2__opt-out.groovy", "// groovybase: transactional=false\n" + probe)).run();
+        runner(script("default.groovy", probe),
+                script("opt-out.groovy", "// groovybase: transactional=false\n" + probe)).run();
 
-        assertThat(events()).containsExactly("V1__default.groovy tx=true", "V2__opt-out.groovy tx=false");
+        assertThat(events()).containsExactly("default.groovy tx=true", "opt-out.groovy tx=false");
         assertThat(this.changelog.findAll().values())
                 .allSatisfy(entry -> assertThat(entry.status()).isEqualTo(ExecutionStatus.SUCCESS));
     }
@@ -478,15 +475,15 @@ class GroovyBaseRunnerTest {
         RunnerSettings nonTransactional = settings(ChecksumMismatchPolicy.FAIL, false, DependencyTimeoutAction.FAIL,
                 Duration.ofSeconds(5));
 
-        runner(nonTransactional, NO_DEPENDENCIES, jdbcLock("x"), script("V1__default.groovy", probe),
-                script("V2__opt-in.groovy", "// groovybase: transactional=true\n" + probe)).run();
+        runner(nonTransactional, NO_DEPENDENCIES, jdbcLock("x"), script("default.groovy", probe),
+                script("opt-in.groovy", "// groovybase: transactional=true\n" + probe)).run();
 
-        assertThat(events()).containsExactly("V1__default.groovy tx=false", "V2__opt-in.groovy tx=true");
+        assertThat(events()).containsExactly("default.groovy tx=false", "opt-in.groovy tx=true");
     }
 
     @Test
     void nonTransactionalScriptKeepsWhatItWroteBeforeFailing() {
-        MigrationScript script = script("V1__external.groovy", """
+        MigrationScript script = script("external.groovy", """
                 // groovybase: transactional=false
                 jdbc.update("INSERT INTO EVENTS (MESSAGE) VALUES ('written before the failure')")
                 throw new IllegalStateException('remote call failed')
@@ -496,12 +493,12 @@ class GroovyBaseRunnerTest {
 
         assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
         assertThat(events()).containsExactly("written before the failure");
-        assertThat(this.changelog.findAll().get("V:1").status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(this.changelog.findAll().get("P:external.groovy").status()).isEqualTo(ExecutionStatus.FAILED);
     }
 
     @Test
     void scriptCanManageItsOwnTransactionsWithTx() {
-        MigrationScript script = script("V1__batches.groovy", """
+        MigrationScript script = script("batches.groovy", """
                 // groovybase: transactional=false
                 tx.executeWithoutResult { jdbc.update("INSERT INTO EVENTS (MESSAGE) VALUES ('batch 1')") }
                 try {
@@ -527,7 +524,7 @@ class GroovyBaseRunnerTest {
         DependencyWaiter waiter = new DependencyWaiter(List.of(unavailable("identity-service")), Duration.ZERO);
 
         MigrationResult result = runner(RunnerSettings.defaults(), waiter, jdbcLock("x"),
-                event("V1__a.groovy", "one")).run();
+                event("a.groovy", "one")).run();
 
         assertThat(result.failureKind()).isEqualTo(FailureKind.DEPENDENCY_TIMEOUT);
         assertThat(result.message()).contains("identity-service");
@@ -541,7 +538,7 @@ class GroovyBaseRunnerTest {
     void unavailableDependencySkipsTheRunWhenConfiguredAndTheNextRunCatchesUp() {
         RunnerSettings skip = settings(ChecksumMismatchPolicy.FAIL, true, DependencyTimeoutAction.SKIP,
                 Duration.ofSeconds(5));
-        MigrationScript v1 = event("V1__a.groovy", "one");
+        MigrationScript v1 = event("a.groovy", "one");
         DependencyWaiter down = new DependencyWaiter(List.of(unavailable("identity-service")), Duration.ZERO);
 
         MigrationResult skipped = runner(skip, down, jdbcLock("x"), v1).run();
@@ -581,7 +578,7 @@ class GroovyBaseRunnerTest {
 
         MigrationResult result = runner(RunnerSettings.defaults(),
                 new DependencyWaiter(List.of(check), Duration.ofSeconds(10)), jdbcLock("x"),
-                event("V1__a.groovy", "one")).run();
+                event("a.groovy", "one")).run();
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(attempts).hasValue(3);
@@ -593,7 +590,7 @@ class GroovyBaseRunnerTest {
         RunnerSettings shortWait = settings(ChecksumMismatchPolicy.FAIL, true, DependencyTimeoutAction.FAIL,
                 Duration.ofMillis(200));
         try (LockHandle other = jdbcLock("other-instance").acquire(Duration.ofSeconds(5))) {
-            MigrationResult result = runner(shortWait, NO_DEPENDENCIES, jdbcLock("x"), event("V1__a.groovy", "one"))
+            MigrationResult result = runner(shortWait, NO_DEPENDENCIES, jdbcLock("x"), event("a.groovy", "one"))
                     .run();
 
             assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_TIMEOUT);
@@ -621,28 +618,28 @@ class GroovyBaseRunnerTest {
         };
 
         MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES, losingLock,
-                event("V1__a.groovy", "one"), event("V2__b.groovy", "two"), event("V3__c.groovy", "three")).run();
+                event("a.groovy", "one"), event("b.groovy", "two"), event("c.groovy", "three")).run();
 
         assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
-        assertThat(result.message()).contains("V2__b.groovy");
-        assertThat(result.executedScripts()).containsExactly("V1__a.groovy");
+        assertThat(result.message()).contains("b.groovy");
+        assertThat(result.executedScripts()).containsExactly("a.groovy");
         assertThat(events()).containsExactly("one");
-        assertThat(this.changelog.findAll()).containsOnlyKeys("V:1");
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy");
         assertThat(closed).hasValue(1);
     }
 
     @Test
     void stateShowsTheScriptBeingExecuted() {
-        MigrationScript script = script("V5__observe.groovy", """
+        MigrationScript script = script("observe.groovy", """
                 def state = ctx.getBean('stateHolder').get()
                 jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)',
                         "${state.phase()} ${state.currentScript()} ${state.executed()}/${state.planned()}".toString())
                 """);
 
         assertThat(this.stateHolder.get().phase()).isEqualTo(MigrationPhase.PENDING);
-        runner(event("V1__a.groovy", "one"), script).run();
+        runner(event("a.groovy", "one"), script).run();
 
-        assertThat(events()).containsExactly("one", "RUNNING V5__observe.groovy 1/2");
+        assertThat(events()).containsExactly("one", "RUNNING observe.groovy 1/2");
         assertThat(this.stateHolder.get().currentScript()).isNull();
     }
 
@@ -652,7 +649,7 @@ class GroovyBaseRunnerTest {
         List<Throwable> nested = new ArrayList<>();
         this.context.getBeanFactory().registerSingleton("self", self);
         this.context.getBeanFactory().registerSingleton("nested", nested);
-        MigrationScript script = script("V1__reentrant.groovy", """
+        MigrationScript script = script("reentrant.groovy", """
                 try {
                     ctx.getBean('self').get().run()
                 }
@@ -683,7 +680,7 @@ class GroovyBaseRunnerTest {
     @Test
     void scriptInALanguageWithoutExecutorIsRejectedUpFront() {
         assertThatExceptionOfType(ScriptValidationException.class)
-                .isThrownBy(() -> runner(script("V1__a.kts", "println(1)"))).withMessageContaining(".kts");
+                .isThrownBy(() -> runner(script("a.kts", "println(1)"))).withMessageContaining(".kts");
     }
 
     @Test
@@ -693,7 +690,7 @@ class GroovyBaseRunnerTest {
         };
 
         MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES, brokenLock,
-                event("V1__a.groovy", "one")).run();
+                event("a.groovy", "one")).run();
 
         assertThat(result.failureKind()).isEqualTo(FailureKind.ERROR);
         assertThat(result.message()).contains("connection refused");

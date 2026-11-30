@@ -86,7 +86,7 @@ class DependencyIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     @Test
     void scriptsRunOnlyAfterTheHttpDependencyBecomesAvailable() {
         this.unavailableFor.set(3);
-        script("V1__one.groovy", RECORD_REQUESTS);
+        script("one.groovy", RECORD_REQUESTS);
 
         ConfigurableApplicationContext context = start(httpDependency());
 
@@ -99,7 +99,7 @@ class DependencyIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void availableDependencyDoesNotDelayTheScripts() {
-        script("V1__one.groovy", RECORD_REQUESTS);
+        script("one.groovy", RECORD_REQUESTS);
 
         ConfigurableApplicationContext context = start(httpDependency());
 
@@ -109,7 +109,7 @@ class DependencyIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void unexpectedHttpStatusCountsAsUnavailable() {
-        script("V1__one.groovy", RECORD_REQUESTS);
+        script("one.groovy", RECORD_REQUESTS);
 
         ConfigurableApplicationContext context = start(
                 httpDependency("groovybase.dependencies[0].expected-status=204", "groovybase.dependencies-timeout=300ms"));
@@ -122,7 +122,7 @@ class DependencyIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     @Test
     void dependencyTimeoutFailsTheStartByDefault() {
         this.unavailableFor.set(Integer.MAX_VALUE);
-        script("V1__one.groovy", RECORD_REQUESTS);
+        script("one.groovy", RECORD_REQUESTS);
 
         ConfigurableApplicationContext context = start(httpDependency("groovybase.dependencies-timeout=400ms"));
 
@@ -140,7 +140,7 @@ class DependencyIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     @Test
     void dependencyTimeoutWithSkipLeavesScriptsForTheNextStart() {
         this.unavailableFor.set(Integer.MAX_VALUE);
-        script("V1__one.groovy", RECORD_REQUESTS);
+        script("one.groovy", RECORD_REQUESTS);
 
         ConfigurableApplicationContext first = start(httpDependency("groovybase.dependencies-timeout=400ms",
                 "groovybase.dependencies-on-timeout=skip"));
@@ -174,7 +174,7 @@ class DependencyIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         try (ServerSocket probe = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             port = probe.getLocalPort();
         }
-        script("V1__one.groovy", """
+        script("one.groovy", """
                 import cz.groovybase.testapp.TestHooks
                 TestHooks.forId(env.getProperty('test.id')).record('script ran')
                 """);
@@ -209,7 +209,7 @@ class DependencyIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void dependencyCheckBeanOfTheApplicationIsWaitedFor() {
-        script("V1__one.groovy", """
+        script("one.groovy", """
                 import cz.groovybase.testapp.TestHooks
                 TestHooks.forId(env.getProperty('test.id')).record('script ran')
                 """);

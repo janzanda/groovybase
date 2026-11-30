@@ -1,20 +1,14 @@
 package cz.groovybase.script;
 
 /**
- * Kind of a migration script. It is derived from the file name prefix; for a script that a master file
- * lists under a free name, from its {@code runOnChange} attribute.
+ * Whether a script is executed once or again whenever it changes. The {@code runOnChange} attribute of
+ * its entry in the master file decides.
  */
 public enum ScriptType {
 
-    /**
-     * Executed once: {@code V<version>__<description>.<ext>}, in version order, or a freely named script
-     * of a master file, which has no version.
-     */
+    /** Executed once. The changelog stores this name. */
     VERSIONED,
 
-    /**
-     * Executed again whenever its checksum changes: {@code R__<description>.<ext>}, after all versioned
-     * scripts, or a freely named script of a master file with {@code runOnChange}.
-     */
+    /** Executed again whenever its checksum changes. */
     REPEATABLE
 }

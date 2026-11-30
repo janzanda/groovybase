@@ -77,7 +77,7 @@ public class GroovyScriptExecutor implements ScriptExecutor {
 
     /**
      * Name under which the script is compiled; it shows up in stack traces. Groovy derives a class
-     * name from it, so characters that are not valid there (dots of a version, dashes) are replaced.
+     * name from it, so characters that are not valid there (slashes, dots, dashes) are replaced.
      */
     static String engineFileName(MigrationScript script) {
         String name = script.fileName();

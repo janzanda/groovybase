@@ -1,8 +1,6 @@
 package cz.groovybase.autoconfigure;
 
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -24,7 +22,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.core.io.support.ResourcePatternUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -48,12 +45,11 @@ import cz.groovybase.runner.GroovyBaseRunner;
 import cz.groovybase.runner.MigrationStateHolder;
 import cz.groovybase.runner.RunnerSettings;
 import cz.groovybase.script.MasterFileScriptLocator;
-import cz.groovybase.script.ResourceScriptLocator;
 import cz.groovybase.script.ScriptCatalog;
 import cz.groovybase.script.ScriptLocator;
 
 /**
- * Auto-configuration of groovybase: versioned scripts executed after the application has started.
+ * Auto-configuration of groovybase: scripts of a master file, executed after the application has started.
  *
  * <p>Active unless {@code groovybase.enabled=false} or {@code groovybase.mode=off}. Every bean can be
  * replaced by defining a bean of the same type.
@@ -70,33 +66,20 @@ public class GroovyBaseAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(GroovyBaseAutoConfiguration.class);
 
+    /**
+     * The scripts are the ones the master file lists. An application without a master file at the
+     * default location has no scripts; a master file that was configured must exist.
+     */
     @Bean
     @ConditionalOnMissingBean
     ScriptLocator groovyBaseScriptLocator(GroovyBaseProperties properties, ApplicationContext context) {
-        if (StringUtils.hasText(properties.getMasterFile())) {
-            if (StringUtils.hasText(properties.getExternalDir())) {
-                throw new IllegalStateException("groovybase.master-file and groovybase.external-dir cannot be"
-                        + " combined: the master file is the only source of scripts. To run scripts from a"
-                        + " directory, include them in the master file with a file: path.");
-            }
-            String masterFile = properties.getMasterFile().trim();
-            log.info("Scripts are taken from the master file {}, in the order it lists them; groovybase.locations"
-                    + " is not used", masterFile);
-            return new MasterFileScriptLocator(context, masterFile);
+        String masterFile = properties.getMasterFile().trim();
+        if (masterFile.equals(GroovyBaseProperties.DEFAULT_MASTER_FILE) && !context.getResource(masterFile).exists()) {
+            log.info("There is no master file {}; groovybase has no scripts to run", masterFile);
+            return List::of;
         }
-        List<String> locations = new ArrayList<>(properties.getLocations());
-        if (StringUtils.hasText(properties.getExternalDir())) {
-            Path directory = Path.of(properties.getExternalDir().trim()).toAbsolutePath().normalize();
-            if (!Files.isDirectory(directory)) {
-                throw new IllegalStateException("groovybase.external-dir '" + directory + "' is not a directory");
-            }
-            log.warn("groovybase.external-dir is set: scripts from {} are executed with full access to the"
-                    + " application. Anyone who can write to that directory can run arbitrary code here.",
-                    directory);
-            String base = directory.toUri().toString();
-            locations.add((base.endsWith("/") ? base : base + "/") + "*." + GroovyScriptExecutor.EXTENSION);
-        }
-        return new ResourceScriptLocator(ResourcePatternUtils.getResourcePatternResolver(context), locations);
+        log.info("Scripts are taken from the master file {}, in the order it lists them", masterFile);
+        return new MasterFileScriptLocator(context, masterFile);
     }
 
     /** Loading the catalog validates the scripts, so an invalid set of scripts fails the startup. */

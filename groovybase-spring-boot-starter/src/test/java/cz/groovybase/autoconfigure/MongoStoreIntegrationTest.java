@@ -87,8 +87,8 @@ class MongoStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void changelogAndLockAreCollectionsWhenTheApplicationHasNoDataSource() {
-        mongoScript("V1__one.groovy", "one");
-        mongoScript("V2__two.groovy", "two");
+        mongoScript("one.groovy", "one");
+        mongoScript("two.groovy", "two");
 
         ConfigurableApplicationContext first = start(NO_DATA_SOURCE, this.mongoUri);
 
@@ -97,24 +97,25 @@ class MongoStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(state(first).phase()).isEqualTo(MigrationPhase.SUCCEEDED);
         assertThat(exitCodes(first)).isEmpty();
         assertThat(values(first, "events", "message")).containsExactly("one jdbc=false", "two jdbc=false");
-        assertThat(values(first, "GB_CHANGELOG", "_id")).containsExactly("V:1", "V:2");
+        assertThat(values(first, "GB_CHANGELOG", "_id")).containsExactly("P:one.groovy", "P:two.groovy");
         assertThat(values(first, "GB_CHANGELOG", "status")).containsExactly("SUCCESS", "SUCCESS");
         assertThat(values(first, "GB_LOCK", "lockedBy")).containsExactly("null");
         first.close();
 
         // The next start has nothing to do; a new script is the only one that runs.
-        mongoScript("V3__three.groovy", "three");
+        mongoScript("three.groovy", "three");
         ConfigurableApplicationContext second = start(NO_DATA_SOURCE, this.mongoUri);
 
         assertThat(state(second).executed()).isEqualTo(1);
         assertThat(values(second, "events", "message")).containsExactly("one jdbc=false", "two jdbc=false",
                 "three jdbc=false");
-        assertThat(values(second, "GB_CHANGELOG", "_id")).containsExactly("V:1", "V:2", "V:3");
+        assertThat(values(second, "GB_CHANGELOG", "_id")).containsExactly("P:one.groovy", "P:three.groovy",
+                "P:two.groovy");
     }
 
     @Test
     void failedScriptIsRecordedInMongoDbAndRetried() {
-        script("V1__one.groovy", "throw new IllegalStateException('not yet')\n");
+        script("one.groovy", "throw new IllegalStateException('not yet')\n");
 
         ConfigurableApplicationContext first = start(NO_DATA_SOURCE, this.mongoUri);
 
@@ -123,7 +124,7 @@ class MongoStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(values(first, "GB_CHANGELOG", "errorMessage")).containsExactly("java.lang.IllegalStateException: not yet");
         first.close();
 
-        mongoScript("V1__one.groovy", "fixed");
+        mongoScript("one.groovy", "fixed");
         ConfigurableApplicationContext second = start(NO_DATA_SOURCE, this.mongoUri);
 
         assertThat(exitCodes(second)).isEmpty();
@@ -134,24 +135,24 @@ class MongoStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void collectionNamesFollowTheTableProperties() {
-        mongoScript("V1__one.groovy", "one");
+        mongoScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start(NO_DATA_SOURCE, this.mongoUri, "groovybase.table=my_changelog",
                 "groovybase.lock-table=my_lock");
 
-        assertThat(values(context, "my_changelog", "_id")).containsExactly("V:1");
+        assertThat(values(context, "my_changelog", "_id")).containsExactly("P:one.groovy");
         assertThat(values(context, "my_lock", "lockedBy")).containsExactly("null");
         assertThat(values(context, "GB_CHANGELOG", "_id")).isEmpty();
     }
 
     @Test
     void applicationWithBothDatabasesKeepsTheChangelogInItsRelationalDatabaseUnlessToldOtherwise() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext jdbcStore = start(this.mongoUri);
 
         assertThat(jdbcStore.getBean(GroovyBaseStore.class).type()).isEqualTo(StoreType.JDBC);
-        assertThat(changelogIds(jdbcStore)).containsExactly("V:1");
+        assertThat(changelogIds(jdbcStore)).containsExactly("P:one.groovy");
         assertThat(values(jdbcStore, "GB_CHANGELOG", "_id")).isEmpty();
         jdbcStore.close();
 
@@ -159,7 +160,7 @@ class MongoStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         ConfigurableApplicationContext mongoStore = start(this.mongoUri, "groovybase.store=mongodb");
 
         assertThat(mongoStore.getBean(GroovyBaseStore.class).type()).isEqualTo(StoreType.MONGODB);
-        assertThat(values(mongoStore, "GB_CHANGELOG", "_id")).containsExactly("V:1");
+        assertThat(values(mongoStore, "GB_CHANGELOG", "_id")).containsExactly("P:one.groovy");
         assertThat(events(mongoStore)).containsExactly("one", "one");
     }
 }

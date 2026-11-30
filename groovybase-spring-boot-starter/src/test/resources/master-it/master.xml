@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <groovybase>
     <include file="1.1/master.xml"/>
-    <include file="1.0/V1__one.groovy"/>
+    <include file="1.0/one.groovy"/>
 </groovybase>

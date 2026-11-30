@@ -49,7 +49,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void sameApplicationStartsAWebServerInAutoMode() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start(DEDUCE_WEB, "server.port=0");
 
@@ -61,8 +61,8 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void runOnceStartsWithoutAWebServerRunsTheScriptsAndExitsWithZero() {
-        eventScript("V1__one.groovy", "one");
-        eventScript("V2__two.groovy", "two");
+        eventScript("one.groovy", "one");
+        eventScript("two.groovy", "two");
 
         ConfigurableApplicationContext context = start(DEDUCE_WEB, "server.port=0", "groovybase.mode=run-once");
 
@@ -74,7 +74,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void runOnceModeCanComeFromAProfile() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start(DEDUCE_WEB, "server.port=0", "spring.profiles.active=migrate");
 
@@ -85,7 +85,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void runOnceExecutesTheScriptsExactlyOnce() {
-        script("V1__one.groovy", """
+        script("one.groovy", """
                 import cz.groovybase.testapp.TestHooks
                 TestHooks.forId(env.getProperty('test.id')).record('V1 executed')
                 """);
@@ -94,12 +94,12 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
         assertThat(hooks().events()).containsExactly("V1 executed");
         assertThat(exitCodes(context)).containsExactly(ExitCodes.OK);
-        assertThat(((Number) changelogRow(context, "V:1").get("exec_count")).intValue()).isEqualTo(1);
+        assertThat(((Number) changelogRow(context, "P:one.groovy").get("exec_count")).intValue()).isEqualTo(1);
     }
 
     @Test
     void runOnceDoesNotWaitForACustomTriggerEvent() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start("groovybase.mode=run-once",
                 "groovybase.trigger-event=cz.groovybase.testapp.DataLoadedEvent");
@@ -114,19 +114,19 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void runOnceReportsAFailedScriptWithExitCodeOne() {
-        eventScript("V1__one.groovy", "one");
-        script("V2__two.groovy", "throw new IllegalStateException('import failed')");
+        eventScript("one.groovy", "one");
+        script("two.groovy", "throw new IllegalStateException('import failed')");
 
         ConfigurableApplicationContext context = start("groovybase.mode=run-once");
 
         assertThat(exitCodes(context)).containsExactly(ExitCodes.SCRIPT_FAILED);
-        assertThat(changelogRow(context, "V:2").get("status")).isEqualTo("FAILED");
+        assertThat(changelogRow(context, "P:two.groovy").get("status")).isEqualTo("FAILED");
     }
 
     @ParameterizedTest
     @ValueSource(strings = { "exit", "stay-unready", "exception", "error" })
     void runOnceIgnoresFailActionAndAlwaysExits(String failAction) {
-        script("V1__one.groovy", "throw new IllegalStateException('import failed')");
+        script("one.groovy", "throw new IllegalStateException('import failed')");
 
         ConfigurableApplicationContext context = start("groovybase.mode=run-once",
                 "groovybase.fail-action=" + failAction);
@@ -137,9 +137,9 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void runOnceReportsAModifiedScriptWithExitCodeTwo() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
         start("groovybase.mode=run-once").close();
-        eventScript("V1__one.groovy", "one, modified");
+        eventScript("one.groovy", "one, modified");
 
         ConfigurableApplicationContext context = start("groovybase.mode=run-once");
 
@@ -148,7 +148,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void runOnceReportsUnavailableDependencyWithExitCodeThreeOrZeroWhenSkipping() throws IOException {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
         int closedPort;
         try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
             closedPort = socket.getLocalPort();
@@ -172,7 +172,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void applicationStartedAfterTheJobFindsNothingToDo() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
         start("groovybase.mode=run-once").close();
 
         ConfigurableApplicationContext application = start();
@@ -192,7 +192,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void realProcessInRunOnceModeExitsWithZeroAfterASuccessfulRun() throws Exception {
-        script("V1__one.groovy", CREATE_AND_INSERT);
+        script("one.groovy", CREATE_AND_INSERT);
 
         ProcessResult result = runProcess("--groovybase.mode=run-once", "--server.port=0");
 
@@ -205,8 +205,8 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void realProcessInRunOnceModeExitsWithOneAfterAFailedScript() throws Exception {
-        script("V1__one.groovy", CREATE_AND_INSERT);
-        script("V2__two.groovy", "throw new IllegalStateException('import failed')");
+        script("one.groovy", CREATE_AND_INSERT);
+        script("two.groovy", "throw new IllegalStateException('import failed')");
 
         // the mode comes from the environment this time, as it would in a container
         ProcessResult result = runProcess(Map.of("GROOVYBASE_MODE", "run-once"), entry -> true, "--server.port=0");
@@ -219,7 +219,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void realProcessInAutoModeIsShutDownWithExitCodeWhenAScriptFails() throws Exception {
-        script("V1__one.groovy", "throw new IllegalStateException('import failed')");
+        script("one.groovy", "throw new IllegalStateException('import failed')");
 
         // a web application would keep running forever if fail-action=exit did not end it
         ProcessResult result = runProcess("--server.port=0");
@@ -238,7 +238,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     @CsvSource({ "exception, GroovyBaseFailedException", "error, GroovyBaseFailedError" })
     void realProcessWithFailActionExceptionOrErrorFailsToStartWithTheExitCodeOfTheFailure(String failAction,
             String thrownType) throws Exception {
-        script("V1__one.groovy", CREATE_AND_INSERT);
+        script("one.groovy", CREATE_AND_INSERT);
         int closedPort;
         try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
             closedPort = socket.getLocalPort();
@@ -263,7 +263,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
      */
     @Test
     void realProcessWithoutActuatorOnTheClasspathRunsTheScripts() throws Exception {
-        script("V1__one.groovy", CREATE_AND_INSERT);
+        script("one.groovy", CREATE_AND_INSERT);
 
         ProcessResult result = runProcess(Map.of(),
                 entry -> !entry.contains("actuator") && !entry.contains("spring-boot-health")
@@ -295,7 +295,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         command.add("--test.exit=real");
         command.add("--spring.datasource.url=" + jdbcUrl);
         command.add("--spring.datasource.username=sa");
-        command.add("--groovybase.locations=" + this.scriptDir.toUri() + "*.groovy");
+        command.add("--groovybase.master-file=" + writtenMasterFile());
         command.add("--logging.level.root=WARN");
         command.add("--logging.level.cz.groovybase=INFO");
         command.add("--logging.level.org.springframework.boot.tomcat=INFO");

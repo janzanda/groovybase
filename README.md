@@ -1,7 +1,7 @@
 # groovybase
 
-Versioned Groovy scripts that run **after** a Spring Boot application has fully started, with access to
-the whole `ApplicationContext`. Think of it as "Liquibase for a running application": the same ideas
+Groovy scripts that run once, in a fixed order, **after** a Spring Boot application has fully started,
+with access to the whole `ApplicationContext`. Think of it as "Liquibase for a running application": the same ideas
 (ordered scripts, a changelog table, checksums, a cluster lock), applied to work that cannot be done
 during a database migration.
 
@@ -45,7 +45,8 @@ groovybase fills that gap:
 | A change is | SQL / a changeset | a Groovy script with access to `ctx`, `jdbc`, `env`, ... |
 | Can call application beans | no | yes |
 | Waits for external systems | no | yes, configurable dependency checks with backoff |
-| Order | changelog order | version in the file name (numeric), or the order of a [master file](#master-file) |
+| Order | changelog order | the order of the [master file](#master-file) |
+| Identity of a change | id, author and file | the path of the script |
 | Record of executed changes | `DATABASECHANGELOG` | `GB_CHANGELOG` |
 | Checksum of executed changes | validated | validated (`fail` or `warn`) |
 | Cluster lock | `DATABASECHANGELOGLOCK`, no expiry | `GB_LOCK`, heartbeat and expiry |
@@ -77,10 +78,9 @@ starts.
 
 **While the application context is being built**
 
-1. The script files are found (`classpath*:/groovybase/*.groovy`, or the files listed in a
-   [master file](#master-file)), their names are parsed and their checksums computed. A file with an
-   invalid name, or two scripts with the same version, stop the startup here, before anything has
-   been executed.
+1. The [master file](#master-file) (`classpath:/groovybase/master.xml`) is read, the scripts it lists
+   are loaded and their checksums computed. A broken master file, a script that is listed but does
+   not exist, or an invalid script header stop the startup here, before anything has been executed.
 2. Readiness is held back: the application reports `REFUSING_TRAFFIC` until the scripts have finished.
 
 Your schema migration (Liquibase, Flyway, `spring.sql.init`, Hibernate) runs in this phase as it always
@@ -93,8 +93,8 @@ up, `Started MyApplication in 2.1 seconds` is in the log)
 4. It takes the [lock](#running-in-a-cluster). If another instance holds it, this one waits, and when
    its turn comes it finds that the work has been done.
 5. It reads the changelog and compares it with the scripts. A script that is not in the changelog, or
-   whose last execution failed, is going to run; a repeatable script also runs when its content has
-   changed; everything else is up to date. The rules are in [What gets executed](#what-gets-executed).
+   whose last execution failed, is going to run; a script with `runOnChange` also runs when its
+   content has changed; everything else is up to date. The rules are in [What gets executed](#what-gets-executed).
 6. The scripts run in order, each in [its own transaction](#transactions), and each execution is
    recorded in the changelog. The first failure stops the run.
 7. The lock is released.
@@ -127,7 +127,7 @@ it into your local Maven repository, see [Building](#building).
 </dependency>
 ```
 
-Put a script on the classpath, `src/main/resources/groovybase/V001__init-roles.groovy`:
+Put a script on the classpath, `src/main/resources/groovybase/init-roles.groovy`:
 
 ```groovy
 import com.example.RoleService
@@ -142,8 +142,17 @@ def roles = ctx.getBean(RoleService)
 }
 ```
 
+and list it in the master file next to it, `src/main/resources/groovybase/master.xml`:
+
+```xml
+<groovybase>
+    <include file="init-roles.groovy"/>
+</groovybase>
+```
+
 That is all. On the next start the application becomes ready only after the script has run; on every
-later start it is skipped. The two tables groovybase needs are created automatically.
+later start it is skipped. The two tables groovybase needs are created automatically. The next script
+is another file and another line in the master file; scripts run in the order of that list.
 
 A complete, tested sample (a bean lookup plus writes through `jdbc`) is in
 [`groovybase-spring-boot-starter/src/test/resources/groovybase`](groovybase-spring-boot-starter/src/test/resources/groovybase).
@@ -173,7 +182,7 @@ Nothing has to be configured. With the default settings groovybase
   database user needs the right to create tables once (or you create them yourself, see
   [Liquibase and Flyway](#liquibase-and-flyway));
 - needs two connections from the connection pool while scripts run;
-- looks for scripts in `src/main/resources/groovybase`.
+- reads the master file `src/main/resources/groovybase/master.xml` and runs the scripts it lists.
 
 ### 2. Decide what the first script should do
 
@@ -204,9 +213,9 @@ public class RoleService {
 
 The table `app_role` is created by the application's Liquibase changelog, as before.
 
-### 3. Write the script
+### 3. Write the script and list it
 
-`src/main/resources/groovybase/V001__init-roles.groovy`:
+`src/main/resources/groovybase/init-roles.groovy`:
 
 ```groovy
 import com.example.demo.RoleService
@@ -225,33 +234,45 @@ def roles = ctx.getBean(RoleService)
 [Scripts](#variables-available-in-a-script). The script checks before it creates, because a script can
 run more than once (see [Writing idempotent scripts](#writing-idempotent-scripts)).
 
+The name of the file is up to you. What makes it a script of the application is its line in the
+[master file](#master-file), `src/main/resources/groovybase/master.xml`:
+
+```xml
+<groovybase>
+    <include file="init-roles.groovy"/>
+</groovybase>
+```
+
 ### 4. Start the application
 
 Liquibase runs first, the application starts, and then the script runs:
 
 ```
-INFO  com.example.demo.DemoApplication      : Started DemoApplication in 1.949 seconds (process running for 2.187)
+INFO  com.example.demo.DemoApplication      : Started DemoApplication in 1.748 seconds (process running for 1.903)
 INFO  cz.groovybase.jdbc.JdbcTables         : Created table GB_LOCK
 INFO  cz.groovybase.jdbc.JdbcTables         : Created table GB_CHANGELOG
 INFO  cz.groovybase.runner.GroovyBaseRunner : 1 script(s) found, 0 up to date, 1 to execute
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executing V001__init-roles.groovy (new)
-INFO  groovybase.script.V001__init-roles    : Created role ADMIN
-INFO  groovybase.script.V001__init-roles    : Created role EDITOR
-INFO  groovybase.script.V001__init-roles    : Created role READER
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executed V001__init-roles.groovy in 278 ms
-INFO  cz.groovybase.runner.GroovyBaseRunner : groovybase finished successfully in 315 ms, 1 script(s) executed
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executing init-roles.groovy (new)
+INFO  groovybase.script.init-roles          : Created role ADMIN
+INFO  groovybase.script.init-roles          : Created role EDITOR
+INFO  groovybase.script.init-roles          : Created role READER
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executed init-roles.groovy in 290 ms
+INFO  cz.groovybase.runner.GroovyBaseRunner : groovybase finished successfully in 316 ms, 1 script(s) executed
 ```
 
 The database now contains the roles and the record of the script:
 
 ```
 demo=> SELECT script_id, script_type, file_name, status, exec_count, duration_ms FROM gb_changelog;
- script_id | script_type |        file_name        | status  | exec_count | duration_ms
------------+-------------+-------------------------+---------+------------+-------------
- V:1       | VERSIONED   | V001__init-roles.groovy | SUCCESS |          1 |         276
+      script_id      | script_type |     file_name     | status  | exec_count | duration_ms
+---------------------+-------------+-------------------+---------+------------+-------------
+ P:init-roles.groovy | VERSIONED   | init-roles.groovy | SUCCESS |          1 |         287
 ```
 
-and the application is ready (with `management.endpoint.health.probes.enabled=true` and
+The script is known by its path, the one the master file gives it: that is the `P:` in `script_id`.
+`VERSIONED` is how the changelog calls a script that is executed once.
+
+The application is ready (with `management.endpoint.health.probes.enabled=true` and
 `management.endpoint.health.show-details=always`):
 
 ```
@@ -266,7 +287,7 @@ Nothing is executed, because the script is in the changelog with the same checks
 
 ```
 INFO  cz.groovybase.runner.GroovyBaseRunner : 1 script(s) found, 1 up to date, 0 to execute
-INFO  cz.groovybase.runner.GroovyBaseRunner : groovybase finished successfully in 29 ms, 0 script(s) executed
+INFO  cz.groovybase.runner.GroovyBaseRunner : groovybase finished successfully in 25 ms, 0 script(s) executed
 ```
 
 This is all groovybase costs on a normal start: a handful of small statements that check its tables,
@@ -274,10 +295,10 @@ take and release the lock and read the changelog.
 
 ### 6. Ship the next change
 
-A change is always a new file. Add a versioned script for work that has to happen once, and a
-repeatable script for work that has to follow its own content:
+A change is always a new file and a new line in the master file. Here are two: a script for work that
+has to happen once, and one that has to follow its own content.
 
-`V002__add-auditor.groovy`
+`add-auditor.groovy`
 
 ```groovy
 import com.example.demo.RoleService
@@ -288,10 +309,9 @@ if (!roles.exists('AUDITOR')) {
 }
 ```
 
-`R__role-descriptions.groovy`
+`role-descriptions.groovy`
 
 ```groovy
-// Repeatable: runs again whenever this file changes.
 def descriptions = [ADMIN: 'Full access', EDITOR: 'Can change content', READER: 'Read only', AUDITOR: 'Reads the audit log']
 
 descriptions.each { name, text ->
@@ -299,45 +319,56 @@ descriptions.each { name, text ->
 }
 ```
 
-On the next start only the new scripts run, versioned ones first:
+`master.xml`, where `runOnChange="true"` makes the second one run again whenever its content changes:
+
+```xml
+<groovybase>
+    <include file="init-roles.groovy"/>
+    <include file="add-auditor.groovy"/>
+    <include file="role-descriptions.groovy" runOnChange="true"/>
+</groovybase>
+```
+
+On the next start only the new scripts run, in the order of the master file:
 
 ```
 INFO  cz.groovybase.runner.GroovyBaseRunner : 3 script(s) found, 1 up to date, 2 to execute
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executing V002__add-auditor.groovy (new)
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executed V002__add-auditor.groovy in 304 ms
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executing R__role-descriptions.groovy (new)
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executed R__role-descriptions.groovy in 29 ms
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executing add-auditor.groovy (new)
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executed add-auditor.groovy in 261 ms
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executing role-descriptions.groovy (new)
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executed role-descriptions.groovy in 32 ms
 ```
 
 ```
-      script_id      | script_type | script_version |          file_name          | status  | exec_count
----------------------+-------------+----------------+-----------------------------+---------+------------
- V:1                 | VERSIONED   | 001            | V001__init-roles.groovy     | SUCCESS |          1
- V:2                 | VERSIONED   | 002            | V002__add-auditor.groovy    | SUCCESS |          1
- R:role-descriptions | REPEATABLE  |                | R__role-descriptions.groovy | SUCCESS |          1
+         script_id          | script_type |        file_name         | status  | exec_count
+----------------------------+-------------+--------------------------+---------+------------
+ P:init-roles.groovy        | VERSIONED   | init-roles.groovy        | SUCCESS |          1
+ P:add-auditor.groovy       | VERSIONED   | add-auditor.groovy       | SUCCESS |          1
+ P:role-descriptions.groovy | REPEATABLE  | role-descriptions.groovy | SUCCESS |          1
 ```
 
 ### 7. Do not edit a script that has been executed
 
-Suppose somebody adds a role to `V001__init-roles.groovy` instead of writing a new script. The
-application refuses to start, because what the changelog says was executed is no longer what the file
-contains:
+Suppose somebody adds a role to `init-roles.groovy` instead of writing a new script. The application
+refuses to start, because what the changelog says was executed is no longer what the file contains:
 
 ```
-ERROR cz.groovybase.runner.GroovyBaseRunner : groovybase failed after 33 ms (VALIDATION): Already executed script was
-      modified: V001__init-roles.groovy (executed 2026-11-29T16:34:10.335934Z as V001__init-roles.groovy with checksum
-      4e11...b980, now b727...7a3a). Executed versioned scripts must not change; put the change into a new script, or
-      set groovybase.checksum-mismatch=warn to tolerate it.
+ERROR cz.groovybase.runner.GroovyBaseRunner : groovybase failed after 31 ms (VALIDATION): Already executed script was
+      modified: init-roles.groovy (executed 2026-11-30T11:43:37.343850Z as init-roles.groovy with checksum
+      4e11...b980, now e3a4...6a85). A script that has been executed must not change, unless the master file gives
+      it runOnChange="true"; put the change into a new script, or set groovybase.checksum-mismatch=warn to
+      tolerate it.
 ERROR c.g.autoconfigure.GroovyBaseTrigger   : groovybase failed, shutting the application down with exit code 2
       (groovybase.fail-action=exit)
 ```
 
-Restore the file and put the change into `V003__...groovy`. Repeatable scripts are the exception: they
-are meant to be edited.
+Restore the file and put the change into a new script. Scripts with `runOnChange="true"` are the
+exception: they are meant to be edited. Do not rename or move an executed script either: its path is
+its identity, so under a new path it is a new script and runs again.
 
 ### 8. See what a failure looks like
 
-`V003__assign-default-role.groovy` creates a role and then fails:
+`assign-default-role.groovy`, added to the end of the master file, creates a role and then fails:
 
 ```groovy
 import com.example.demo.RoleService
@@ -351,9 +382,9 @@ if (!roles.exists('DEFAULT')) {
 
 ```
 INFO  cz.groovybase.runner.GroovyBaseRunner : 4 script(s) found, 3 up to date, 1 to execute
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executing V003__assign-default-role.groovy (new)
-ERROR cz.groovybase.runner.GroovyBaseRunner : Script V003__assign-default-role.groovy failed after 390 ms
-ERROR cz.groovybase.runner.GroovyBaseRunner : groovybase failed after 466 ms (SCRIPT): Script V003__assign-default-role.groovy
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executing assign-default-role.groovy (new)
+ERROR cz.groovybase.runner.GroovyBaseRunner : Script assign-default-role.groovy failed after 265 ms
+ERROR cz.groovybase.runner.GroovyBaseRunner : groovybase failed after 293 ms (SCRIPT): Script assign-default-role.groovy
       failed: java.lang.IllegalStateException: role DEFAULT is missing
 ERROR c.g.autoconfigure.GroovyBaseTrigger   : groovybase failed, shutting the application down with exit code 1
       (groovybase.fail-action=exit)
@@ -365,24 +396,25 @@ Three things have happened:
 - The failure is in the changelog:
 
   ```
-        script_id      | status  | exec_count |                      error_message
-  ---------------------+---------+------------+----------------------------------------------------------
-   V:3                 | FAILED  |          1 | java.lang.IllegalStateException: role DEFAULT is missing
+            script_id           | status | exec_count |                      error_message
+  ------------------------------+--------+------------+----------------------------------------------------------
+   P:assign-default-role.groovy | FAILED |          1 | java.lang.IllegalStateException: role DEFAULT is missing
   ```
 
 - The process ended with exit code 1 and never became ready, so no traffic reached it. The other ways
   to react are described under [Readiness and health](#readiness-and-health).
 
-A failed script may be changed. Fix it, start the application, and it is tried again (here the
-repeatable script was extended in the same release, so it runs again too):
+A failed script may be changed. Fix it, start the application, and it is tried again (here
+`role-descriptions.groovy` was edited in the same release, so it runs again too, at its place in the
+master file):
 
 ```
 INFO  cz.groovybase.runner.GroovyBaseRunner : 4 script(s) found, 2 up to date, 2 to execute
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executing V003__assign-default-role.groovy (retry after a failed execution)
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executed V003__assign-default-role.groovy in 297 ms
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executing R__role-descriptions.groovy (changed)
-INFO  cz.groovybase.runner.GroovyBaseRunner : Executed R__role-descriptions.groovy in 30 ms
-INFO  cz.groovybase.runner.GroovyBaseRunner : groovybase finished successfully in 364 ms, 2 script(s) executed
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executing role-descriptions.groovy (changed)
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executed role-descriptions.groovy in 258 ms
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executing assign-default-role.groovy (retry after a failed execution)
+INFO  cz.groovybase.runner.GroovyBaseRunner : Executed assign-default-role.groovy in 56 ms
+INFO  cz.groovybase.runner.GroovyBaseRunner : groovybase finished successfully in 342 ms, 2 script(s) executed
 ```
 
 The changelog now shows `SUCCESS` and `exec_count` 2 for both of them.
@@ -480,46 +512,26 @@ The scripts use the default table names. If you changed `groovybase.table` or `g
 
 ## Scripts
 
-### Location
-
-Scripts are loaded from `classpath*:/groovybase/*.groovy` (property `groovybase.locations`, a list of
-Spring resource patterns). Scripts on the classpath are part of the application artifact; nothing else
-is loaded unless you configure it. See [Security](#security) for the optional external directory.
-
-### Naming
-
-| Kind | File name | Example |
-|---|---|---|
-| Versioned | `V<version>__<description>.groovy` | `V001__init-roles.groovy`, `V2.1__load-countries.groovy` |
-| Repeatable | `R__<description>.groovy` | `R__refresh-permissions.groovy` |
-
-- The version consists of numeric segments separated by `.` or `_`. Versions are compared
-  **numerically, segment by segment**, never alphabetically: `V2` runs before `V10`, `V1.9` before
-  `V1.10`.
-- Leading zeros and trailing zero segments are insignificant: `V1`, `V001` and `V1.0` are the same
-  version.
-- Two scripts with the same version (or two repeatable scripts with the same description) are an
-  error and the application **does not start**.
-- A `.groovy` file in a script location that does not follow the convention is also an error at
-  startup, so a typo such as `V1_init.groovy` cannot make a script silently disappear.
-- The description is free text of up to 190 characters.
-
-The identity of a versioned script is its version. Renaming the description of an executed script is
-allowed; changing its version makes it a new script.
-
-The convention is required in a script location. Scripts listed in a [master file](#master-file) can
-have free names instead.
+A script is a Groovy file. Which files are scripts of the application, and in which order they run,
+is written in one place: the master file.
 
 ### Master file
 
-By default every script in a location is picked up, its name follows the convention above and the
-order follows the versions. A master file, the counterpart of a Liquibase master changelog, replaces
-all three: it lists the scripts, in the order in which they run, and their names are free.
+The master file is the counterpart of a Liquibase master changelog: an XML file that lists the scripts
+in the order in which they run. groovybase looks for it at `classpath:/groovybase/master.xml`, which in
+a Maven or Gradle project is the file `src/main/resources/groovybase/master.xml`. Another place is
+set with `groovybase.master-file`; the location needs a prefix, `classpath:/…` or `file:/…`.
 
-```yaml
-groovybase:
-  master-file: classpath:/groovybase/master.xml
+A small application has one master file with its scripts next to it:
+
+```xml
+<groovybase>
+    <include file="init-roles.groovy"/>
+    <include file="create-admin.groovy"/>
+</groovybase>
 ```
+
+A larger one can give every release a directory and a master file of its own:
 
 ```
 src/main/resources/groovybase/
@@ -567,51 +579,49 @@ include: `1.0/init-roles.groovy`, `1.0/create-admin.groovy`, `common/refresh-per
   `file:/etc/app/scripts/fix.groovy`) is taken as it is. Every script is listed by name; there is no
   wildcard and no include of a whole directory.
 - **Nesting.** A file whose name ends with `.xml` is another master file.
-- **Order.** The list replaces the order by version. A repeatable script runs at its place in the
-  list, not after the other scripts.
-- **Only what is listed runs.** With a master file `groovybase.locations` is not used, so a script
-  that lies in the directory but is not in the list is not executed. `groovybase.external-dir`
-  cannot be combined with a master file.
+- **Order.** The scripts run in the order of the list and in no other: a script with `runOnChange`
+  runs at its place, not after the others.
+- **Only what is listed runs.** A file that lies next to a master file but is in no list is not a
+  script. It is neither executed nor checked.
+- **No master file, no scripts.** An application that has no master file at the default location
+  starts as usual and runs nothing. A master file you configured with `groovybase.master-file` must
+  exist.
 
-**Free names**
+**Names and identity**
 
-- A script can have any file name with an extension. It is then **identified by its path**: the path
-  the master files spell out, relative to the directory of the outermost master file
-  (`1.0/init-roles.groovy` above; for a file with a prefix, the location with its prefix). The path
-  does not depend on where the application or its jar is installed. It can be 190 characters long.
+- A script can have any file name with an extension; the extension selects the script language
+  (`.groovy`). The name itself means nothing to groovybase: `V001__init.groovy` is a name like any
+  other.
+- A script is **identified by its path**: the path the master files spell out, relative to the
+  directory of the outermost master file (`1.0/init-roles.groovy` above; for a file with a prefix,
+  the location with its prefix). The path does not depend on where the application or its jar is
+  installed. It can be 190 characters long.
 - Two files with the same name in different directories are two scripts. In the log, in the changelog
-  and in the variable `scriptName` such a script goes by its path.
-- The script is executed once and must not change afterwards, like a versioned script. With
-  `runOnChange="true"` it is repeatable: it is executed again whenever its content changes.
-- **Moving or renaming** such a file gives it a new identity, so it is executed again, as in
-  Liquibase. The record of the old path stays in the changelog and is reported as a removed script.
+  and in the variable `scriptName` a script goes by its path.
+- **Moving or renaming** a script gives it a new identity, so it is executed again, as in Liquibase.
+  The record of the old path stays in the changelog and is mentioned in the log at every start
+  (`… changelog entry has no script any more`).
 
-**Names of the convention keep their meaning**
+**Once, or on every change**
 
-- A file named `V<version>__…` or `R__…` is identified by its version or its description, as
-  described under [Naming](#naming), wherever it lies; a version can be used only once across all
-  included files. Its name already says whether it is repeatable, so `runOnChange` is not accepted
-  for it.
-- An application can therefore move its existing scripts into a master file, and reorder the list,
-  without anything being executed again. Both kinds of names can be mixed in one list.
+- A script is executed once and must not change afterwards.
+- With `runOnChange="true"` it is executed again whenever its content changes.
 
-**Strict.** The application does not start if a master file does not exist, is not well-formed XML,
-has a document type, an unknown element or an unknown attribute, lists a file that does not exist or
-the same file twice, lists a freely named file without an extension, or if master files include each
-other.
-
-The location of the master file itself needs a prefix: `classpath:/…` or `file:/…`.
+**Strict.** The application does not start if a master file you configured does not exist, or if a
+master file is not well-formed XML, has a document type, an unknown element or an unknown attribute,
+lists a file that does not exist or the same file twice, lists a script without a file extension or
+with one no script language is registered for, or if master files include each other.
 
 ### Variables available in a script
 
 | Variable | Type | Meaning |
 |---|---|---|
 | `ctx` | `ApplicationContext` | The application context: `ctx.getBean(MyService)` |
-| `log` | `org.slf4j.Logger` | Logger named `groovybase.script.<script name without extension>` |
+| `log` | `org.slf4j.Logger` | Logger named `groovybase.script.` plus the path of the script without its extension, dots replaced by `_`: `groovybase.script.1_0/init-roles` |
 | `env` | `Environment` | `env.getProperty('app.tenant')` |
 | `jdbc` | `JdbcTemplate` | The application's `JdbcTemplate`. Not defined if the application has no `DataSource` |
 | `tx` | `TransactionTemplate` | For scripts that manage transactions themselves. Not defined if the application has no transaction manager |
-| `scriptName` | `String` | File name of the script; for a freely named script of a master file, its path |
+| `scriptName` | `String` | Path of the script, as the master files spell it out |
 
 Scripts are compiled against the application class loader, so they can `import` any class of the
 application. Each script runs in a Groovy engine of its own; scripts do not share variables.
@@ -625,10 +635,10 @@ per script with the same information):
 
 | Column | Meaning |
 |---|---|
-| `SCRIPT_ID` | Identity: `V:<normalized version>`, `R:<description>`, or `P:<path>` for a freely named script of a [master file](#master-file) (primary key) |
-| `SCRIPT_TYPE` | `VERSIONED` (executed once) or `REPEATABLE` |
-| `SCRIPT_VERSION` | Version as written in the file name; empty for a script without one |
-| `DESCRIPTION`, `FILE_NAME` | From the file name at the time of the last execution; for a freely named script `FILE_NAME` is its path |
+| `SCRIPT_ID` | Identity of the script: `P:` followed by its path (primary key) |
+| `SCRIPT_TYPE` | `VERSIONED` for a script that is executed once, `REPEATABLE` for one with `runOnChange="true"` |
+| `DESCRIPTION` | Name of the file without its directories and its extension |
+| `FILE_NAME` | Path of the script |
 | `CHECKSUM` | SHA-256 of the normalized content that was executed |
 | `STATUS` | `SUCCESS` or `FAILED` |
 | `EXECUTED_AT`, `DURATION_MS` | Start and duration of the last execution |
@@ -642,27 +652,20 @@ On every run the scripts are compared with the changelog:
 |---|---|---|
 | any | no entry | executed |
 | any | `FAILED` | executed again, whether or not it was changed |
-| versioned | `SUCCESS`, same checksum | skipped |
-| versioned | `SUCCESS`, different checksum | error (`groovybase.checksum-mismatch=fail`, default) or a warning (`warn`); never executed again |
-| repeatable | `SUCCESS`, same checksum | skipped |
-| repeatable | `SUCCESS`, different checksum | executed again |
+| any | `SUCCESS`, same checksum | skipped |
+| executed once | `SUCCESS`, different checksum | error (`groovybase.checksum-mismatch=fail`, default) or a warning (`warn`); never executed again |
+| `runOnChange="true"` | `SUCCESS`, different checksum | executed again |
 
-A freely named script of a master file counts as versioned in this table, and as repeatable if it has
-`runOnChange="true"`.
-
-Order: versioned scripts by version, then repeatable scripts by description. With a
-[master file](#master-file) the order is the one the file lists.
+Order: the one the [master file](#master-file) lists.
 
 Further rules:
 
 - **Fail-fast.** When a script fails, the remaining scripts are not started.
 - **Checksum.** The checksum ignores a byte order mark, the kind of line endings (CRLF/LF) and
   trailing blank lines. Every other change counts.
-- **Out of order.** A new script with a lower version than an already executed one (a `V002` added
-  after `V003` ran) is executed, with a warning in the log. This matches Liquibase, not Flyway.
-  With a master file the position in the list counts instead of the version: a new script that is
-  listed before an already executed one is executed, with the same kind of warning.
-- **Removed scripts.** A changelog entry whose script no longer exists is reported at `INFO` level
+- **Out of order.** A new script that is listed before an already executed one is executed, with a
+  warning in the log. This matches Liquibase, not Flyway.
+- **Removed scripts.** A changelog entry whose script is no longer listed is reported at `INFO` level
   and otherwise ignored.
 - **`checksum-mismatch=warn`** keeps the changelog as it is: it still records the checksum that was
   really executed, so the warning is repeated on every start.
@@ -695,7 +698,8 @@ ctx.getBean(TenantService).ensureTenant('acme')
 // make remote calls repeatable (PUT with a fixed id rather than POST)
 ```
 
-Repeatable scripts are executed again after every change, so they must be idempotent by nature.
+Scripts with `runOnChange="true"` are executed again after every change, so they must be idempotent
+by nature.
 
 ## Transactions
 
@@ -783,16 +787,16 @@ Put the directive first and the block comment below it.
 runs without a transaction says so:
 
 ```
-Executing V003__import-customers.groovy (new, no transaction)
-Executing V004__add-roles.groovy (new)
+Executing 1.1/import-customers.groovy (new, no transaction)
+Executing 1.1/add-roles.groovy (new)
 ```
 
 Two more things:
 
 - `// groovybase: transactional=true` does the opposite: with `groovybase.transactional=false` that
   one script still runs in a transaction.
-- The directive is part of the content of the script. Adding or changing it in a versioned script
-  that has already been executed is a change of that script and is treated as one, see
+- The directive is part of the content of the script. Adding or changing it in a script that has
+  already been executed is a change of that script and is treated as one, see
   [What gets executed](#what-gets-executed). The property is not part of any script and can be
   changed between two starts freely.
 
@@ -873,7 +877,6 @@ executes when it creates the tables itself, for example for Oracle:
 CREATE TABLE GB_CHANGELOG (
     SCRIPT_ID VARCHAR2(200 CHAR) NOT NULL,
     SCRIPT_TYPE VARCHAR2(10 CHAR) NOT NULL,
-    SCRIPT_VERSION VARCHAR2(50 CHAR),
     DESCRIPTION VARCHAR2(200 CHAR) NOT NULL,
     FILE_NAME VARCHAR2(255 CHAR) NOT NULL,
     CHECKSUM VARCHAR2(64 CHAR) NOT NULL,
@@ -1217,7 +1220,7 @@ configuration file. In this mode:
 |---|---|
 | 0 | Success. Also when the run was skipped because of `dependencies-on-timeout=skip`. |
 | 1 | A script failed. |
-| 2 | An already executed versioned script was modified. |
+| 2 | A script that is executed once was modified after its execution. |
 | 3 | Dependencies did not become available in time. |
 | 4 | The lock was held by another instance for the whole `lock-timeout`. |
 | 5 | The lock was lost while scripts were running. |
@@ -1356,16 +1359,14 @@ script file itself, see [Running a script without a transaction](#running-a-scri
 |---|---|---|---|
 | `enabled` | `true` | Master switch. | always |
 | `mode` | `auto` | `auto`, `run-once` or `off`. See [Modes](#modes-auto-run-once-off). | always |
-| `locations` | `classpath*:/groovybase/*.groovy` | Resource patterns the scripts are loaded from. | unless `master-file` is set |
-| `master-file` | *(empty)* | XML file that lists the scripts in the order of execution, for example `classpath:/groovybase/master.xml`. When set, `locations` is not used. See [Master file](#master-file). | always |
-| `external-dir` | *(empty)* | Directory with additional `*.groovy` scripts. Disabled when empty. See [Security](#security). | together with `locations`; an error together with `master-file` |
+| `master-file` | `classpath:/groovybase/master.xml` | XML file that lists the scripts in the order of execution; the only source of scripts. A location with a prefix, `classpath:` or `file:`. See [Master file](#master-file) and [Security](#security). | always |
 | `store` | `auto` | Where the changelog and the lock are kept: `auto`, `jdbc`, `mongodb` or `local`. See [Where the changelog is kept](#where-the-changelog-is-kept). | always |
 | `local-dir` | `.groovybase` | Directory of the local H2 or SQLite database. Must survive restarts. | store `local`, also when `auto` chooses it |
 | `table` | `GB_CHANGELOG` | Changelog table, in MongoDB the collection. A plain identifier, optionally `SCHEMA.TABLE`. | every store |
 | `lock-table` | `GB_LOCK` | Lock table, in MongoDB the collection. | every store |
 | `lock-timeout` | `5m` | How long to wait for the lock held by another instance. See [Running in a cluster](#running-in-a-cluster). | always |
 | `lock-ttl` | `60s` | After this time without renewal a lock may be taken over. At least 3 s. | always |
-| `checksum-mismatch` | `fail` | `fail` or `warn` when an executed versioned script was modified. | always |
+| `checksum-mismatch` | `fail` | `fail` or `warn` when a script that is executed once was modified after its execution. | always |
 | `transactional` | `true` | Whether scripts run in a transaction unless they say otherwise with a [directive](#running-a-script-without-a-transaction). | scripts without a directive |
 | `block-readiness` | `true` | Refuse traffic until the scripts have finished. See [Readiness and health](#readiness-and-health). | mode `auto` |
 | `fail-action` | `exit` | `exit`, `stay-unready`, `exception` or `error` when a run fails. | mode `auto` |
@@ -1395,19 +1396,16 @@ Related: `management.health.groovybase.enabled` (default `true`).
 Scripts run with the full privileges of the application: they can reach every bean, every secret in
 the environment and the database. Treat them like application code.
 
-- **Scripts come from the classpath only.** By default nothing outside the application artifact is
-  loaded or executed.
-- **The external directory is off by default** (`groovybase.external-dir` is empty). If you set it,
-  every `*.groovy` file in that directory is executed inside the application. **Anyone who can write
-  to that directory can run arbitrary code with the application's privileges** - that is remote code
-  execution by design. Only enable it for a read-only mount whose content you control as strictly as
-  the application image, and never point it at a directory that is writable by the application, by
-  other containers or by users. groovybase logs a warning at startup whenever it is enabled. A script
-  in the external directory cannot replace a bundled script: a duplicate version stops the startup.
-- **A master file outside the application artifact is the same kind of door.** A master file with a
+- **Scripts come from the classpath by default.** The default master file is
+  `classpath:/groovybase/master.xml`, and the relative paths in it stay inside the application
+  artifact, so nothing outside it is loaded or executed.
+- **A master file or a script outside the application artifact is a door.** A master file with a
   `file:` location, and every `file:` path inside a master file, is read from the file system at
-  startup, and whoever can write there decides what is executed. Keep such files as protected as the
-  application image.
+  startup. **Anyone who can write there can run arbitrary code with the application's privileges** -
+  that is remote code execution by design. Use such a location only for a read-only mount whose
+  content you control as strictly as the application image, and never point it at a directory that
+  is writable by the application, by other containers or by users. groovybase reads these files
+  without any further check and without a warning.
 - **No HTTP endpoints.** groovybase exposes nothing over HTTP; there is no way to upload, list or
   trigger scripts remotely. The health indicator shows the state, script file names and the error
   message of a failed run, and only as far as your Actuator configuration exposes health details.
@@ -1444,7 +1442,7 @@ Every bean of the auto-configuration is replaced by declaring a bean of the same
 |---|---|
 | `DependencyCheck` | Additional dependency checks (any number of beans). |
 | `ScriptExecutor` | Support for another script language, selected by file extension. Only Groovy is provided. |
-| `ScriptLocator` | Where scripts come from. Its `order()` says whether they run by version (the default) or in the order it returned them. |
+| `ScriptLocator` | Where scripts come from, in place of the master file. It returns them in the order in which they are to run. |
 | `ScriptBindingsFactory` | The variables available to scripts. |
 | `ChangelogRepository`, `MigrationLock` | Storage of the changelog and the lock, see below. |
 | `ExitHandler` | How the application is ended (`run-once`, `fail-action=exit`). |
@@ -1470,7 +1468,8 @@ called by hand.
   SQLite file. The local file is for a single machine.
 - One data source: the application's single (or `@Primary`) `DataSource`.
 - A [master file](#master-file) names every script: there is no wildcard and no include of a whole
-  directory, and it cannot be combined with `groovybase.external-dir`.
+  directory.
+- A script is identified by its path, so it cannot be renamed or moved without being executed again.
 - Not every database is covered by the test suite: Oracle, SQL Server and Db2 are not. The table in
   [Relational databases](#relational-databases) says what was tested and how.
 - Verified with the Groovy version managed by Spring Boot 4.1 (Groovy 5) and with Groovy 4.
@@ -1490,7 +1489,7 @@ SQLite always run.
 
 | Module | Content |
 |---|---|
-| `groovybase-core` | Script model, script locations and master file, checksum, planner, JDBC changelog and lock, schema scripts, dependency checks, runner. Spring Framework only. |
+| `groovybase-core` | Script model, master file, checksum, planner, JDBC changelog and lock, schema scripts, dependency checks, runner. Spring Framework only. |
 | `groovybase-mongodb` | Changelog and lock in MongoDB. Optional; MongoDB Java driver only. |
 | `groovybase-spring-boot-starter` | Configuration properties, auto-configuration, choice of the store, readiness, health indicator, `run-once` mode. |
 

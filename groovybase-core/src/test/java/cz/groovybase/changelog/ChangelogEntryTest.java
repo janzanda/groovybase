@@ -10,7 +10,7 @@ import cz.groovybase.script.MigrationScript;
 
 class ChangelogEntryTest {
 
-    private static final MigrationScript SCRIPT = MigrationScript.of("V1__a.groovy", "test:V1__a.groovy", "x");
+    private static final MigrationScript SCRIPT = MigrationScript.of("a.groovy", "test:a.groovy", "x", false);
 
     private static ChangelogEntry failure(String errorMessage) {
         return ChangelogEntry.failure(SCRIPT, Instant.now(), 1, errorMessage, "host");

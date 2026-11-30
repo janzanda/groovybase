@@ -13,7 +13,7 @@ public final class ExitCodes {
     /** A script failed. */
     public static final int SCRIPT_FAILED = 1;
 
-    /** An already executed versioned script was modified. */
+    /** A script that is executed once was modified after its execution. */
     public static final int VALIDATION_FAILED = 2;
 
     /** Dependencies did not become available in time. */

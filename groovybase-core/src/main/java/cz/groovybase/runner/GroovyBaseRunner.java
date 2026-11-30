@@ -157,7 +157,7 @@ public class GroovyBaseRunner {
             this.changelog.ensureTable();
             MigrationPlan plan;
             try {
-                plan = MigrationPlanner.plan(this.catalog.scripts(), this.catalog.order(), this.changelog.findAll(),
+                plan = MigrationPlanner.plan(this.catalog.scripts(), this.changelog.findAll(),
                         this.settings.checksumMismatch());
             }
             catch (ChecksumMismatchException ex) {

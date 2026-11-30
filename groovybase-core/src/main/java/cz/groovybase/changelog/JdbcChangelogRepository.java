@@ -32,7 +32,7 @@ public class JdbcChangelogRepository implements ChangelogRepository {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcChangelogRepository.class);
 
-    private static final String COLUMNS = "SCRIPT_ID, SCRIPT_TYPE, SCRIPT_VERSION, DESCRIPTION, FILE_NAME, CHECKSUM,"
+    private static final String COLUMNS = "SCRIPT_ID, SCRIPT_TYPE, DESCRIPTION, FILE_NAME, CHECKSUM,"
             + " STATUS, EXECUTED_AT, DURATION_MS, ERROR_MESSAGE, EXECUTED_BY, EXEC_COUNT";
 
     private final JdbcOperations jdbc;
@@ -116,8 +116,8 @@ public class JdbcChangelogRepository implements ChangelogRepository {
             this.jdbc.query("SELECT " + COLUMNS + " FROM " + this.table, rs -> {
                 String error = rs.getString("ERROR_MESSAGE");
                 ChangelogEntry entry = new ChangelogEntry(rs.getString("SCRIPT_ID"),
-                        ScriptType.valueOf(rs.getString("SCRIPT_TYPE")), rs.getString("SCRIPT_VERSION"),
-                        rs.getString("DESCRIPTION"), rs.getString("FILE_NAME"), rs.getString("CHECKSUM"),
+                        ScriptType.valueOf(rs.getString("SCRIPT_TYPE")), rs.getString("DESCRIPTION"),
+                        rs.getString("FILE_NAME"), rs.getString("CHECKSUM"),
                         ExecutionStatus.valueOf(rs.getString("STATUS")), rs.getTimestamp("EXECUTED_AT").toInstant(),
                         rs.getLong("DURATION_MS"), error, rs.getString("EXECUTED_BY"), rs.getInt("EXEC_COUNT"));
                 entries.put(entry.scriptId(), entry);
@@ -128,19 +128,18 @@ public class JdbcChangelogRepository implements ChangelogRepository {
 
     @Override
     public void record(ChangelogEntry entry) {
-        Object[] values = { entry.type().name(), entry.version(), entry.description(), entry.fileName(),
-                entry.checksum(), entry.status().name(), Timestamp.from(entry.executedAt()), entry.durationMs(),
-                errorMessage(entry), entry.executedBy(), entry.scriptId() };
-        int[] types = { Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR,
-                Types.TIMESTAMP, Types.BIGINT, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR };
-        int updated = this.jdbc.update("UPDATE " + this.table + " SET SCRIPT_TYPE = ?, SCRIPT_VERSION = ?,"
-                + " DESCRIPTION = ?, FILE_NAME = ?, CHECKSUM = ?, STATUS = ?, EXECUTED_AT = ?, DURATION_MS = ?,"
-                + " ERROR_MESSAGE = ?, EXECUTED_BY = ?, EXEC_COUNT = EXEC_COUNT + 1 WHERE SCRIPT_ID = ?", values,
-                types);
+        Object[] values = { entry.type().name(), entry.description(), entry.fileName(), entry.checksum(),
+                entry.status().name(), Timestamp.from(entry.executedAt()), entry.durationMs(), errorMessage(entry),
+                entry.executedBy(), entry.scriptId() };
+        int[] types = { Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.TIMESTAMP,
+                Types.BIGINT, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR };
+        int updated = this.jdbc.update("UPDATE " + this.table + " SET SCRIPT_TYPE = ?, DESCRIPTION = ?,"
+                + " FILE_NAME = ?, CHECKSUM = ?, STATUS = ?, EXECUTED_AT = ?, DURATION_MS = ?, ERROR_MESSAGE = ?,"
+                + " EXECUTED_BY = ?, EXEC_COUNT = EXEC_COUNT + 1 WHERE SCRIPT_ID = ?", values, types);
         if (updated == 0) {
-            this.jdbc.update("INSERT INTO " + this.table + " (SCRIPT_TYPE, SCRIPT_VERSION, DESCRIPTION, FILE_NAME,"
-                    + " CHECKSUM, STATUS, EXECUTED_AT, DURATION_MS, ERROR_MESSAGE, EXECUTED_BY, SCRIPT_ID,"
-                    + " EXEC_COUNT) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", values, types);
+            this.jdbc.update("INSERT INTO " + this.table + " (SCRIPT_TYPE, DESCRIPTION, FILE_NAME, CHECKSUM, STATUS,"
+                    + " EXECUTED_AT, DURATION_MS, ERROR_MESSAGE, EXECUTED_BY, SCRIPT_ID, EXEC_COUNT)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", values, types);
         }
     }
 

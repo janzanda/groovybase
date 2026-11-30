@@ -9,7 +9,6 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -25,6 +24,9 @@ import cz.groovybase.runner.DependencyTimeoutAction;
 @ConfigurationProperties(prefix = "groovybase")
 @Validated
 public class GroovyBaseProperties {
+
+    /** Where the master file is looked for unless configured otherwise. */
+    public static final String DEFAULT_MASTER_FILE = "classpath:/groovybase/master.xml";
 
     private static final String TABLE_NAME = "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?";
 
@@ -42,25 +44,13 @@ public class GroovyBaseProperties {
     private GroovyBaseMode mode = GroovyBaseMode.AUTO;
 
     /**
-     * Resource patterns the scripts are loaded from.
-     */
-    @NotEmpty
-    private List<@NotBlank String> locations = new ArrayList<>(List.of("classpath*:/groovybase/*.groovy"));
-
-    /**
      * Master file: an XML file that lists the scripts, and other master files, in the order in which
-     * they are executed, with paths relative to itself. For example
-     * classpath:/groovybase/master.xml. When set, it is the only source of scripts and 'locations'
-     * is not used. Empty by default.
+     * they are executed, with paths relative to itself. It is the only source of scripts. A location
+     * with a prefix, classpath: or file:. SECURITY: whoever can write to a master file outside the
+     * application, or to a script it lists, can execute arbitrary code inside the application.
      */
-    private String masterFile = "";
-
-    /**
-     * Directory on the file system with additional scripts (*.groovy). Empty by default, which
-     * disables it. SECURITY: whoever can write to this directory can execute arbitrary code inside
-     * the application.
-     */
-    private String externalDir = "";
+    @NotBlank
+    private String masterFile = DEFAULT_MASTER_FILE;
 
     /**
      * Where the changelog and the lock are kept: 'auto' uses the database of the application if it
@@ -107,8 +97,8 @@ public class GroovyBaseProperties {
     private Duration lockTtl = Duration.ofSeconds(60);
 
     /**
-     * What to do when an already executed versioned script was modified: 'fail' the run or only
-     * 'warn'.
+     * What to do when a script that is executed once was modified after its execution: 'fail' the
+     * run or only 'warn'.
      */
     @NotNull
     private ChecksumMismatchPolicy checksumMismatch = ChecksumMismatchPolicy.FAIL;
@@ -173,28 +163,12 @@ public class GroovyBaseProperties {
         this.mode = mode;
     }
 
-    public List<String> getLocations() {
-        return this.locations;
-    }
-
-    public void setLocations(List<String> locations) {
-        this.locations = locations;
-    }
-
     public String getMasterFile() {
         return this.masterFile;
     }
 
     public void setMasterFile(String masterFile) {
         this.masterFile = masterFile;
-    }
-
-    public String getExternalDir() {
-        return this.externalDir;
-    }
-
-    public void setExternalDir(String externalDir) {
-        this.externalDir = externalDir;
     }
 
     public StoreType getStore() {

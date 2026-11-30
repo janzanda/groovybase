@@ -44,7 +44,7 @@ class JpaIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void scriptWorksWithRepositoriesAndJdbcInOneTransaction() {
-        script("V1__customers.groovy", """
+        script("customers.groovy", """
                 import cz.groovybase.jpaapp.Customer
                 import cz.groovybase.jpaapp.CustomerRepository
                 import cz.groovybase.jpaapp.CustomerService
@@ -61,13 +61,13 @@ class JpaIntegrationTest extends AbstractGroovyBaseIntegrationTest {
                 .isEqualTo(MigrationPhase.SUCCEEDED);
         assertThat(customers(context)).containsExactly("Alice", "Bob");
         assertThat(events(context)).containsExactly("customers loaded");
-        assertThat(changelogRow(context, "V:1").get("status")).isEqualTo("SUCCESS");
+        assertThat(changelogRow(context, "P:customers.groovy").get("status")).isEqualTo("SUCCESS");
         assertThat(exitCodes(context)).isEmpty();
     }
 
     @Test
     void failingScriptRollsBackJpaAndJdbcWorkAndIsRecordedAsFailed() {
-        script("V1__customers.groovy", """
+        script("customers.groovy", """
                 import cz.groovybase.jpaapp.Customer
                 import cz.groovybase.jpaapp.CustomerRepository
                 import cz.groovybase.jpaapp.CustomerService
@@ -83,12 +83,12 @@ class JpaIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(exitCodes(first)).containsExactly(ExitCodes.SCRIPT_FAILED);
         assertThat(customers(first)).isEmpty();
         assertThat(events(first)).isEmpty();
-        Map<String, Object> row = changelogRow(first, "V:1");
+        Map<String, Object> row = changelogRow(first, "P:customers.groovy");
         assertThat(row.get("status")).isEqualTo("FAILED");
         assertThat((String) row.get("error_message")).contains("customer import failed");
         first.close();
 
-        script("V1__customers.groovy", """
+        script("customers.groovy", """
                 import cz.groovybase.jpaapp.CustomerService
 
                 ctx.getBean(CustomerService).register('Carol')
@@ -97,12 +97,12 @@ class JpaIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
         assertThat(state(second).phase()).isEqualTo(MigrationPhase.SUCCEEDED);
         assertThat(customers(second)).containsExactly("Carol");
-        assertThat(changelogRow(second, "V:1").get("status")).isEqualTo("SUCCESS");
+        assertThat(changelogRow(second, "P:customers.groovy").get("status")).isEqualTo("SUCCESS");
     }
 
     @Test
     void scriptWithoutTransactionLetsTheServicesCommitOnTheirOwn() {
-        script("V1__customers.groovy", """
+        script("customers.groovy", """
                 // groovybase: transactional=false
                 import cz.groovybase.jpaapp.CustomerService
 
@@ -114,12 +114,12 @@ class JpaIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
         assertThat(exitCodes(context)).containsExactly(ExitCodes.SCRIPT_FAILED);
         assertThat(customers(context)).containsExactly("Alice");
-        assertThat(changelogRow(context, "V:1").get("status")).isEqualTo("FAILED");
+        assertThat(changelogRow(context, "P:customers.groovy").get("status")).isEqualTo("FAILED");
     }
 
     @Test
     void scriptCanSplitItsWorkIntoTransactionsWithTx() {
-        script("V1__customers.groovy", """
+        script("customers.groovy", """
                 // groovybase: transactional=false
                 import cz.groovybase.jpaapp.Customer
                 import cz.groovybase.jpaapp.CustomerRepository

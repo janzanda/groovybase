@@ -26,7 +26,7 @@ import cz.groovybase.testsupport.TestDatabases;
  */
 class OracleErrorMessageTest {
 
-    private static final MigrationScript SCRIPT = MigrationScript.of("V1__a.groovy", "test:V1__a.groovy", "x");
+    private static final MigrationScript SCRIPT = MigrationScript.of("a.groovy", "test:a.groovy", "x", false);
 
     private JdbcChangelogRepository repository;
 
@@ -63,7 +63,7 @@ class OracleErrorMessageTest {
 
     private String storedErrorMessageOf(String errorMessage) {
         this.repository.recordInNewTransaction(ChangelogEntry.failure(SCRIPT, Instant.now(), 1, errorMessage, "host"));
-        return this.repository.findAll().get("V:1").errorMessage();
+        return this.repository.findAll().get("P:a.groovy").errorMessage();
     }
 
     @Test

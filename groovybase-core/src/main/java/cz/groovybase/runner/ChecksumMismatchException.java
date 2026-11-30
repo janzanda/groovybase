@@ -3,7 +3,7 @@ package cz.groovybase.runner;
 import cz.groovybase.GroovyBaseException;
 
 /**
- * An already executed versioned script was modified.
+ * A script that is executed once was modified after it had been executed.
  */
 public class ChecksumMismatchException extends GroovyBaseException {
 

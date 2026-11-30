@@ -18,14 +18,14 @@ class GroovyScriptExecutorTest {
     private final GroovyScriptExecutor executor = new GroovyScriptExecutor();
 
     private static MigrationScript script(String fileName, String content) {
-        return MigrationScript.of(fileName, "test:" + fileName, content);
+        return MigrationScript.of(fileName, "test:" + fileName, content, false);
     }
 
     @Test
     void supportsGroovyFilesOnly() {
-        assertThat(this.executor.supports(script("V1__a.groovy", "1"))).isTrue();
-        assertThat(this.executor.supports(script("V1__a.GROOVY", "1"))).isTrue();
-        assertThat(this.executor.supports(script("V1__a.kts", "1"))).isFalse();
+        assertThat(this.executor.supports(script("a.groovy", "1"))).isTrue();
+        assertThat(this.executor.supports(script("a.GROOVY", "1"))).isTrue();
+        assertThat(this.executor.supports(script("a.kts", "1"))).isFalse();
     }
 
     @Test
@@ -33,13 +33,13 @@ class GroovyScriptExecutorTest {
         List<Object> sink = new ArrayList<>();
         Map<String, Object> bindings = new HashMap<>();
         bindings.put("sink", sink);
-        bindings.put("scriptName", "V1__a.groovy");
+        bindings.put("scriptName", "a.groovy");
 
-        this.executor.execute(script("V1__a.groovy", "sink << \"hello from ${scriptName}\"\nsink << (1..3).sum()"),
+        this.executor.execute(script("a.groovy", "sink << \"hello from ${scriptName}\"\nsink << (1..3).sum()"),
                 bindings);
 
         assertThat(sink).hasSize(2);
-        assertThat(sink.get(0).toString()).isEqualTo("hello from V1__a.groovy");
+        assertThat(sink.get(0).toString()).isEqualTo("hello from a.groovy");
         assertThat(sink.get(1)).isEqualTo(6);
     }
 
@@ -47,18 +47,18 @@ class GroovyScriptExecutorTest {
     void scriptCanUseClassesOfTheApplication() throws Exception {
         List<Object> sink = new ArrayList<>();
 
-        this.executor.execute(script("V1__a.groovy", """
-                import cz.groovybase.script.ScriptVersion
+        this.executor.execute(script("a.groovy", """
+                import cz.groovybase.script.Checksums
 
-                sink << ScriptVersion.parse('001.2').canonical()
+                sink << Checksums.normalize('a\\r\\nb\\n')
                 """), Map.of("sink", sink));
 
-        assertThat(sink).containsExactly("1.2");
+        assertThat(sink).containsExactly("a\nb");
     }
 
     @Test
     void exceptionThrownByTheScriptIsReportedAsIs() {
-        Throwable thrown = catchThrowable(() -> this.executor.execute(script("V7__load-data.groovy", """
+        Throwable thrown = catchThrowable(() -> this.executor.execute(script("load-data.groovy", """
                 def a = 1
                 throw new IllegalStateException('role ADMIN is missing')
                 """), Map.of()));
@@ -66,68 +66,67 @@ class GroovyScriptExecutorTest {
         assertThat(thrown).isExactlyInstanceOf(IllegalStateException.class).hasMessage("role ADMIN is missing");
         assertThat(thrown.getStackTrace())
                 .anySatisfy(frame -> {
-                    assertThat(frame.getFileName()).isEqualTo("V7__load_data.groovy");
+                    assertThat(frame.getFileName()).isEqualTo("load_data.groovy");
                     assertThat(frame.getLineNumber()).isEqualTo(2);
                 });
     }
 
     @Test
     void failedGroovyAssertIsPropagated() {
-        assertThatThrownBy(() -> this.executor.execute(script("V1__a.groovy", "assert 1 == 2 : 'numbers differ'"),
+        assertThatThrownBy(() -> this.executor.execute(script("a.groovy", "assert 1 == 2 : 'numbers differ'"),
                 Map.of())).isInstanceOf(AssertionError.class).hasMessageContaining("numbers differ");
     }
 
     @Test
     void compilationErrorNamesTheScript() {
-        assertThatThrownBy(() -> this.executor.execute(script("V3__broken.groovy", "def x = \n )"), Map.of()))
-                .isInstanceOf(Exception.class).hasMessageContaining("V3__broken.groovy");
+        assertThatThrownBy(() -> this.executor.execute(script("broken.groovy", "def x = \n )"), Map.of()))
+                .isInstanceOf(Exception.class).hasMessageContaining("broken.groovy");
     }
 
     @Test
-    void scriptWithDottedVersionAndDashesInTheNameRuns() throws Exception {
+    void scriptWithDotsAndDashesInItsPathRuns() throws Exception {
         List<Object> sink = new ArrayList<>();
 
-        this.executor.execute(script("V1.2.3__init-roles.v2.groovy", "sink << 'ran'"), Map.of("sink", sink));
-        this.executor.execute(script("R__refresh-cache.groovy", "sink << 'ran too'"), Map.of("sink", sink));
+        this.executor.execute(script("1.2.3/init-roles.v2.groovy", "sink << 'ran'"), Map.of("sink", sink));
+        this.executor.execute(script("refresh-cache.groovy", "sink << 'ran too'"), Map.of("sink", sink));
 
         assertThat(sink).containsExactly("ran", "ran too");
-        assertThat(GroovyScriptExecutor.engineFileName(script("V1.2.3__init-roles.v2.groovy", "1")))
-                .isEqualTo("V1_2_3__init_roles_v2.groovy");
+        assertThat(GroovyScriptExecutor.engineFileName(script("1.2.3/init-roles.v2.groovy", "1")))
+                .isEqualTo("1_2_3_init_roles_v2.groovy");
     }
 
     @Test
-    void scriptIdentifiedByItsPathRunsWhateverItsPathLooksLike() throws Exception {
+    void scriptRunsWhateverItsPathLooksLike() throws Exception {
         List<Object> sink = new ArrayList<>();
 
-        this.executor.execute(MigrationScript.ofPath("1.0/001-init roles.groovy", "test:a", "sink << 'one'", false),
+        this.executor.execute(MigrationScript.of("1.0/001-init roles.groovy", "test:a", "sink << 'one'", false),
                 Map.of("sink", sink));
-        this.executor.execute(
-                MigrationScript.ofPath("classpath:/shared/\u010di\u0161t\u011bn\u00ed.groovy", "test:b", "sink << 'two'", true),
-                Map.of("sink", sink));
-        this.executor.execute(MigrationScript.ofPath("../for.groovy", "test:c", "sink << 'three'", false),
+        this.executor.execute(MigrationScript.of("classpath:/shared/\u010di\u0161t\u011bn\u00ed.groovy", "test:b",
+                "sink << 'two'", true), Map.of("sink", sink));
+        this.executor.execute(MigrationScript.of("../for.groovy", "test:c", "sink << 'three'", false),
                 Map.of("sink", sink));
 
         assertThat(sink).containsExactly("one", "two", "three");
     }
 
     @Test
-    void exceptionOfAScriptIdentifiedByItsPathPointsToItsLine() {
-        Throwable thrown = catchThrowable(() -> this.executor.execute(MigrationScript.ofPath("1.0/001-init.groovy",
+    void exceptionOfAScriptInADirectoryPointsToItsLine() {
+        Throwable thrown = catchThrowable(() -> this.executor.execute(MigrationScript.of("1.0/001-init.groovy",
                 "test:a", "def a = 1\nthrow new IllegalStateException('role ADMIN is missing')\n", false), Map.of()));
 
         assertThat(thrown).isExactlyInstanceOf(IllegalStateException.class).hasMessage("role ADMIN is missing");
         assertThat(thrown.getStackTrace()).anySatisfy(frame -> {
-            assertThat(frame.getFileName()).isEqualTo(
-                    GroovyScriptExecutor.engineFileName(MigrationScript.ofPath("1.0/001-init.groovy", "test:a", "1", false)));
+            assertThat(frame.getFileName())
+                    .isEqualTo(GroovyScriptExecutor.engineFileName(script("1.0/001-init.groovy", "1")));
             assertThat(frame.getLineNumber()).isEqualTo(2);
         });
     }
 
     @Test
     void scriptsDoNotShareVariables() throws Exception {
-        this.executor.execute(script("V1__a.groovy", "leaked = 'from V1'"), new HashMap<>());
+        this.executor.execute(script("a.groovy", "leaked = 'from V1'"), new HashMap<>());
 
-        assertThatThrownBy(() -> this.executor.execute(script("V2__b.groovy", "println leaked"), new HashMap<>()))
+        assertThatThrownBy(() -> this.executor.execute(script("b.groovy", "println leaked"), new HashMap<>()))
                 .hasMessageContaining("leaked");
     }
 
@@ -139,7 +138,7 @@ class GroovyScriptExecutorTest {
         List<Object> sink = new ArrayList<>();
 
         new GroovyScriptExecutor(custom).execute(
-                script("V1__a.groovy", "sink << Thread.currentThread().contextClassLoader"), Map.of("sink", sink));
+                script("a.groovy", "sink << Thread.currentThread().contextClassLoader"), Map.of("sink", sink));
 
         assertThat(sink).containsExactly(custom);
         assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(before);

@@ -10,7 +10,6 @@ import cz.groovybase.script.ScriptType;
  *
  * @param scriptId     identity of the script, see {@link MigrationScript#id()}
  * @param type         executed once or repeatable
- * @param version      version as written in the file name, {@code null} for scripts without one
  * @param description  {@link MigrationScript#description()} at the time of the execution
  * @param fileName     {@link MigrationScript#fileName()} at the time of the execution
  * @param checksum     SHA-256 of the normalized content that was executed
@@ -21,9 +20,9 @@ import cz.groovybase.script.ScriptType;
  * @param executedBy   host/instance that executed the script
  * @param execCount    number of executions so far, including failed ones
  */
-public record ChangelogEntry(String scriptId, ScriptType type, String version, String description, String fileName,
-        String checksum, ExecutionStatus status, Instant executedAt, long durationMs, String errorMessage,
-        String executedBy, int execCount) {
+public record ChangelogEntry(String scriptId, ScriptType type, String description, String fileName, String checksum,
+        ExecutionStatus status, Instant executedAt, long durationMs, String errorMessage, String executedBy,
+        int execCount) {
 
     /** Longest error message stored; longer messages are cut. */
     public static final int MAX_ERROR_LENGTH = 2000;
@@ -47,8 +46,7 @@ public record ChangelogEntry(String scriptId, ScriptType type, String version, S
 
     private static ChangelogEntry of(MigrationScript script, ExecutionStatus status, Instant executedAt,
             long durationMs, String errorMessage, String executedBy) {
-        return new ChangelogEntry(script.id(), script.type(),
-                script.version() != null ? script.version().raw() : null, script.description(), script.fileName(),
+        return new ChangelogEntry(script.id(), script.type(), script.description(), script.fileName(),
                 script.checksum(), status, executedAt, durationMs, errorMessage, executedBy, 1);
     }
 
@@ -64,8 +62,8 @@ public record ChangelogEntry(String scriptId, ScriptType type, String version, S
         if (Character.isHighSurrogate(this.errorMessage.charAt(end - 1))) {
             end--;
         }
-        return new ChangelogEntry(this.scriptId, this.type, this.version, this.description, this.fileName,
-                this.checksum, this.status, this.executedAt, this.durationMs,
+        return new ChangelogEntry(this.scriptId, this.type, this.description, this.fileName, this.checksum,
+                this.status, this.executedAt, this.durationMs,
                 this.errorMessage.substring(0, end) + "...", this.executedBy, this.execCount);
     }
 }

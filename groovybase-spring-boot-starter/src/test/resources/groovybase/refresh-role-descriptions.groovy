@@ -1,4 +1,4 @@
-// Repeatable script: executed again whenever its content changes, after all versioned scripts.
+// Repeatable script (runOnChange="true" in master.xml): executed again whenever its content changes.
 
 import cz.groovybase.testapp.GreetingService
 

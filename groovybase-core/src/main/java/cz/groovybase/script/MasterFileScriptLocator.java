@@ -36,7 +36,7 @@ import org.xml.sax.SAXParseException;
  *     <include file="1.0/init-roles.groovy"/>
  *     <include file="1.0/refresh-permissions.groovy" runOnChange="true"/>
  *     <include file="1.1/master.xml"/>
- *     <include file="classpath:/shared/V100__shared.groovy"/>
+ *     <include file="classpath:/shared/audit.groovy"/>
  * </groovybase>
  * }</pre>
  * A {@code file} without a prefix is relative to the master file that contains it; one with a prefix
@@ -44,9 +44,7 @@ import org.xml.sax.SAXParseException;
  * {@code .xml} is another master file, whose scripts take the place of the include; every other file
  * is a script.
  *
- * <p>The name of a script file decides how the script is identified. A file named by the convention
- * ({@code V<version>__...}, {@code R__...}) keeps the identity and the kind its name gives it. Any
- * other name is free: the script is identified by its path, it is executed once, and
+ * <p>The name of a script file is free. A script is identified by its path, it is executed once, and
  * {@code runOnChange="true"} makes it repeatable. That path is the one the master files spell out,
  * relative to the directory of the outermost master file (for a file with a prefix, the location
  * with its prefix), so it does not depend on where the application is installed.
@@ -98,11 +96,6 @@ public class MasterFileScriptLocator implements ScriptLocator {
     }
 
     @Override
-    public ScriptOrder order() {
-        return ScriptOrder.AS_LISTED;
-    }
-
-    @Override
     public List<MigrationScript> locate() {
         if (!ResourceUtils.isUrl(this.location)) {
             throw new ScriptValidationException("Master file '" + this.location + "' is not a resource location:"
@@ -113,7 +106,7 @@ public class MasterFileScriptLocator implements ScriptLocator {
             throw new ScriptValidationException("Master file " + this.location + " does not exist");
         }
         List<MigrationScript> scripts = new ArrayList<>();
-        load(master, ResourceScriptLocator.describe(master), "", new ArrayDeque<>(), new HashMap<>(), scripts);
+        load(master, describe(master), "", new ArrayDeque<>(), new HashMap<>(), scripts);
         return scripts;
     }
 
@@ -133,7 +126,7 @@ public class MasterFileScriptLocator implements ScriptLocator {
                 throw new ScriptValidationException("Master file " + masterLocation + " includes '" + path
                         + "', but " + target.getDescription() + " does not exist");
             }
-            String targetLocation = ResourceScriptLocator.describe(target);
+            String targetLocation = describe(target);
             if (chain.contains(targetLocation)) {
                 throw new ScriptValidationException("Master file " + masterLocation + " includes '" + path
                         + "', which includes it in turn: " + String.join(" -> ", chain) + " -> " + targetLocation);
@@ -152,28 +145,28 @@ public class MasterFileScriptLocator implements ScriptLocator {
                 load(target, targetLocation, spelledOut.substring(0, spelledOut.lastIndexOf('/') + 1), chain,
                         includedBy, scripts);
             }
-            else if (ScriptName.followsConvention(target.getFilename())) {
-                if (include.runOnChange() != null) {
-                    throw new ScriptValidationException("Master file " + masterLocation + ": " + RUN_ON_CHANGE
-                            + " cannot be given for '" + path + "', because the name of the file already says"
-                            + " whether the script is repeatable (R__...) or not (V<version>__...)");
-                }
-                scripts.add(ResourceScriptLocator.read(target, targetLocation));
-            }
             else {
-                scripts.add(readByPath(target, targetLocation, spelledOut,
-                        Boolean.TRUE.equals(include.runOnChange())));
+                scripts.add(read(target, targetLocation, spelledOut, Boolean.TRUE.equals(include.runOnChange())));
             }
         }
         chain.removeLast();
     }
 
-    private static MigrationScript readByPath(Resource resource, String location, String path, boolean repeatable) {
+    private static MigrationScript read(Resource resource, String location, String path, boolean repeatable) {
         try (InputStream in = resource.getInputStream()) {
-            return MigrationScript.ofPath(path, location, in.readAllBytes(), repeatable);
+            return MigrationScript.of(path, location, in.readAllBytes(), repeatable);
         }
         catch (IOException ex) {
             throw new ScriptValidationException("Cannot read script " + location, ex);
+        }
+    }
+
+    private static String describe(Resource resource) {
+        try {
+            return resource.getURL().toString();
+        }
+        catch (IOException ex) {
+            return resource.getDescription();
         }
     }
 

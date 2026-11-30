@@ -15,12 +15,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class JdbcSchemaTest {
 
-    /** The DDL groovybase executed before it knew about platforms; databases it does not recognise still get it. */
+    /** The DDL with standard SQL type names; databases groovybase does not recognise get it. */
     @Test
     void genericDdlIsStandardSql() {
         assertThat(JdbcSchema.changelogTable(DatabasePlatform.GENERIC, "GB_CHANGELOG"))
                 .isEqualTo("CREATE TABLE GB_CHANGELOG (SCRIPT_ID VARCHAR(200) NOT NULL, SCRIPT_TYPE VARCHAR(10) NOT NULL, "
-                        + "SCRIPT_VERSION VARCHAR(50), DESCRIPTION VARCHAR(200) NOT NULL, FILE_NAME VARCHAR(255) NOT NULL, "
+                        + "DESCRIPTION VARCHAR(200) NOT NULL, FILE_NAME VARCHAR(255) NOT NULL, "
                         + "CHECKSUM VARCHAR(64) NOT NULL, STATUS VARCHAR(10) NOT NULL, EXECUTED_AT TIMESTAMP NOT NULL, "
                         + "DURATION_MS BIGINT NOT NULL, ERROR_MESSAGE VARCHAR(2000), EXECUTED_BY VARCHAR(255) NOT NULL, "
                         + "EXEC_COUNT INTEGER NOT NULL, CONSTRAINT PK_GB_CHANGELOG PRIMARY KEY (SCRIPT_ID))");

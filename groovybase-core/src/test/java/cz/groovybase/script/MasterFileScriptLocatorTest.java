@@ -59,12 +59,15 @@ class MasterFileScriptLocatorTest {
 
         List<MigrationScript> scripts = locator.locate();
 
-        assertThat(scripts).extracting(MigrationScript::fileName).containsExactly("V2__second.groovy",
-                "R__permissions.groovy", "V3__third.groovy", "V4__fourth.groovy", "V1__first.groovy");
-        assertThat(scripts.get(0).location()).endsWith("/master-test/b/V2__second.groovy");
-        assertThat(scripts.get(2).location()).endsWith("/master-test/a/V3__third.groovy");
-        assertThat(scripts.get(3).location()).endsWith("/master-test/b/V4__fourth.groovy");
-        assertThat(scripts.get(4).location()).endsWith("/locator-test/V1__first.groovy");
+        assertThat(scripts).extracting(MigrationScript::fileName).containsExactly("b/second.groovy",
+                "permissions.groovy", "a/third.groovy", "b/fourth.groovy",
+                "classpath:/master-test/elsewhere/first.groovy");
+        assertThat(scripts).extracting(MigrationScript::type).containsExactly(ScriptType.VERSIONED,
+                ScriptType.REPEATABLE, ScriptType.VERSIONED, ScriptType.VERSIONED, ScriptType.VERSIONED);
+        assertThat(scripts.get(0).location()).endsWith("/master-test/b/second.groovy");
+        assertThat(scripts.get(2).location()).endsWith("/master-test/a/third.groovy");
+        assertThat(scripts.get(3).location()).endsWith("/master-test/b/fourth.groovy");
+        assertThat(scripts.get(4).location()).endsWith("/master-test/elsewhere/first.groovy");
         assertThat(scripts.get(2).content()).contains("log.info('third')");
         assertThat(scripts.get(2).checksum()).isEqualTo(Checksums.sha256(scripts.get(2).content()));
     }
@@ -74,38 +77,39 @@ class MasterFileScriptLocatorTest {
         ScriptCatalog catalog = ScriptCatalog
                 .load(new MasterFileScriptLocator(this.loader, "classpath:/master-test/master.xml"));
 
-        assertThat(catalog.order()).isEqualTo(ScriptOrder.AS_LISTED);
-        assertThat(catalog.scripts()).extracting(MigrationScript::id).containsExactly("V:2", "R:permissions", "V:3",
-                "V:4", "V:1");
+        assertThat(catalog.scripts()).extracting(MigrationScript::id).containsExactly("P:b/second.groovy",
+                "P:permissions.groovy", "P:a/third.groovy", "P:b/fourth.groovy",
+                "P:classpath:/master-test/elsewhere/first.groovy");
     }
 
     @Test
     void masterFileInADirectoryResolvesPathsRelativeToItself() throws IOException {
-        master("scripts/master.xml", "release 1.0/V2__two.groovy", "release 1.1/master.xml", "R__refresh.groovy");
-        master("scripts/release 1.1/master.xml", "V3__three.groovy", "../release 1.0/V1__one.groovy",
-                "../../elsewhere/V4__four.groovy");
-        file("scripts/release 1.0/V1__one.groovy", "println 1");
-        file("scripts/release 1.0/V2__two.groovy", "println 2");
-        file("scripts/release 1.1/V3__three.groovy", "println 3");
-        file("scripts/R__refresh.groovy", "println 'r'");
-        file("elsewhere/V4__four.groovy", "println 4");
-        file("scripts/V9__not-listed.groovy", "println 9");
+        master("scripts/master.xml", "release 1.0/two.groovy", "release 1.1/master.xml", "refresh.groovy");
+        master("scripts/release 1.1/master.xml", "three.groovy", "../release 1.0/one.groovy",
+                "../../elsewhere/four.groovy");
+        file("scripts/release 1.0/one.groovy", "println 1");
+        file("scripts/release 1.0/two.groovy", "println 2");
+        file("scripts/release 1.1/three.groovy", "println 3");
+        file("scripts/refresh.groovy", "println 'r'");
+        file("elsewhere/four.groovy", "println 4");
+        file("scripts/not-listed.groovy", "println 9");
 
         List<MigrationScript> scripts = locator("scripts/master.xml").locate();
 
-        assertThat(scripts).extracting(MigrationScript::fileName).containsExactly("V2__two.groovy",
-                "V3__three.groovy", "V1__one.groovy", "V4__four.groovy", "R__refresh.groovy");
+        assertThat(scripts).extracting(MigrationScript::fileName).containsExactly("release 1.0/two.groovy",
+                "release 1.1/three.groovy", "release 1.0/one.groovy", "../elsewhere/four.groovy", "refresh.groovy");
         assertThat(scripts).extracting(MigrationScript::content).containsExactly("println 2", "println 3",
                 "println 1", "println 4", "println 'r'");
     }
 
     @Test
     void pathWithAPrefixIsTakenAsItIs() throws IOException {
-        file("other/V2__two.groovy", "println 2");
-        master("scripts/master.xml", this.dir.resolve("other/V2__two.groovy").toUri().toString(),
-                "classpath:/locator-test/V1__first.groovy");
+        file("other/two.groovy", "println 2");
+        String other = this.dir.resolve("other/two.groovy").toUri().toString();
+        master("scripts/master.xml", other, "classpath:/master-test/elsewhere/first.groovy");
 
-        assertThat(fileNames("scripts/master.xml")).containsExactly("V2__two.groovy", "V1__first.groovy");
+        assertThat(fileNames("scripts/master.xml")).containsExactly(other,
+                "classpath:/master-test/elsewhere/first.groovy");
     }
 
     @Test
@@ -113,23 +117,24 @@ class MasterFileScriptLocatorTest {
         Path jar = this.dir.resolve("scripts.jar");
         try (OutputStream out = Files.newOutputStream(jar); JarOutputStream entries = new JarOutputStream(out)) {
             entry(entries, "packed/master.xml", "<groovybase><include file=\"1.1/master.xml\"/>"
-                    + "<include file=\"1.0/V1__one.groovy\"/></groovybase>");
-            entry(entries, "packed/1.1/master.xml", "<groovybase><include file=\"V3__three.groovy\"/>"
-                    + "<include file=\"../1.0/V2__two.groovy\"/></groovybase>");
-            entry(entries, "packed/1.0/V1__one.groovy", "println 1");
-            entry(entries, "packed/1.0/V2__two.groovy", "println 2");
-            entry(entries, "packed/1.1/V3__three.groovy", "println 3");
+                    + "<include file=\"1.0/one.groovy\"/></groovybase>");
+            entry(entries, "packed/1.1/master.xml", "<groovybase><include file=\"three.groovy\"/>"
+                    + "<include file=\"../1.0/two.groovy\"/></groovybase>");
+            entry(entries, "packed/1.0/one.groovy", "println 1");
+            entry(entries, "packed/1.0/two.groovy", "println 2");
+            entry(entries, "packed/1.1/three.groovy", "println 3");
         }
         try (URLClassLoader classLoader = new URLClassLoader(new URL[] { jar.toUri().toURL() }, null)) {
             List<MigrationScript> scripts = new MasterFileScriptLocator(new DefaultResourceLoader(classLoader),
                     "classpath:/packed/master.xml").locate();
 
-            assertThat(scripts).extracting(MigrationScript::fileName).containsExactly("V3__three.groovy",
-                    "V2__two.groovy", "V1__one.groovy");
+            assertThat(scripts).extracting(MigrationScript::fileName).containsExactly("1.1/three.groovy",
+                    "1.0/two.groovy", "1.0/one.groovy");
             assertThat(scripts).extracting(MigrationScript::content).containsExactly("println 3", "println 2",
                     "println 1");
-            assertThat(scripts.get(0).location()).startsWith("jar:file:").endsWith("!/packed/1.1/V3__three.groovy");
-            assertThat(scripts).extracting(MigrationScript::id).containsExactly("V:3", "V:2", "V:1");
+            assertThat(scripts.get(0).location()).startsWith("jar:file:").endsWith("!/packed/1.1/three.groovy");
+            assertThat(scripts).extracting(MigrationScript::id).containsExactly("P:1.1/three.groovy",
+                    "P:1.0/two.groovy", "P:1.0/one.groovy");
         }
     }
 
@@ -169,9 +174,9 @@ class MasterFileScriptLocatorTest {
 
     @Test
     void missingIncludedFileIsAnError() throws IOException {
-        master("master.xml", "1.0/V1__one.groovy");
+        master("master.xml", "1.0/one.groovy");
 
-        failure("master.xml").withMessageContaining("master.xml includes '1.0/V1__one.groovy'")
+        failure("master.xml").withMessageContaining("master.xml includes '1.0/one.groovy'")
                 .withMessageContaining("does not exist");
     }
 
@@ -185,7 +190,7 @@ class MasterFileScriptLocatorTest {
 
     @Test
     void wildcardIsNotExpanded() throws IOException {
-        file("1.0/V1__one.groovy", "println 1");
+        file("1.0/one.groovy", "println 1");
         master("master.xml", "1.0/*.groovy");
 
         failure("master.xml").withMessageContaining("includes '1.0/*.groovy'").withMessageContaining("does not exist");
@@ -193,22 +198,22 @@ class MasterFileScriptLocatorTest {
 
     @Test
     void fileIncludedTwiceIsAnError() throws IOException {
-        file("V1__one.groovy", "println 1");
-        master("master.xml", "V1__one.groovy", "sub/../V1__one.groovy");
+        file("one.groovy", "println 1");
+        master("master.xml", "one.groovy", "sub/../one.groovy");
         Files.createDirectories(this.dir.resolve("sub"));
 
-        failure("master.xml").withMessageContaining("V1__one.groovy is included twice")
+        failure("master.xml").withMessageContaining("one.groovy is included twice")
                 .withMessageContaining("in two places");
     }
 
     @Test
     void fileIncludedByTwoMasterFilesIsAnError() throws IOException {
-        file("V1__one.groovy", "println 1");
+        file("one.groovy", "println 1");
         master("master.xml", "first.xml", "second.xml");
-        master("first.xml", "V1__one.groovy");
-        master("second.xml", "V1__one.groovy");
+        master("first.xml", "one.groovy");
+        master("second.xml", "one.groovy");
 
-        failure("master.xml").withMessageContaining("V1__one.groovy is included twice")
+        failure("master.xml").withMessageContaining("one.groovy is included twice")
                 .withMessageContaining("first.xml and by").withMessageContaining("second.xml");
     }
 
@@ -230,15 +235,15 @@ class MasterFileScriptLocatorTest {
 
     @Test
     void pathStartingWithASlashIsAnError() throws IOException {
-        file("V1__one.groovy", "println 1");
-        master("master.xml", "/V1__one.groovy");
+        file("one.groovy", "println 1");
+        master("master.xml", "/one.groovy");
 
-        failure("master.xml").withMessageContaining("'/V1__one.groovy'")
-                .withMessageContaining("must not start with a slash").withMessageContaining("classpath:/V1__one.groovy");
+        failure("master.xml").withMessageContaining("'/one.groovy'")
+                .withMessageContaining("must not start with a slash").withMessageContaining("classpath:/one.groovy");
     }
 
     @Test
-    void fileWithAFreeNameIsAScriptIdentifiedByItsPath() throws IOException {
+    void scriptIsIdentifiedByItsPath() throws IOException {
         file("helper.groovy", "println 1");
         master("master.xml", "helper.groovy");
 
@@ -253,7 +258,7 @@ class MasterFileScriptLocatorTest {
     }
 
     @Test
-    void pathOfAFreelyNamedScriptIsTheOneTheMasterFilesSpellOut() throws IOException {
+    void pathOfAScriptIsTheOneTheMasterFilesSpellOut() throws IOException {
         master("scripts/master.xml", "1.0/init-roles.groovy", "1.1/master.xml", "../elsewhere/outside.groovy",
                 "classpath:/master-test/free/shared.groovy");
         master("scripts/1.1/master.xml", "init-roles.groovy", "../common/./refresh.groovy", "sub/deeper.xml");
@@ -277,7 +282,7 @@ class MasterFileScriptLocatorTest {
     }
 
     @Test
-    void pathOfAFreelyNamedScriptDoesNotDependOnWhereTheMasterFileLies() throws IOException {
+    void pathOfAScriptDoesNotDependOnWhereTheMasterFileLies() throws IOException {
         for (String root : List.of("here", "there/deeper")) {
             master(root + "/master.xml", "1.0/init.groovy", "sub/master.xml");
             master(root + "/sub/master.xml", "more.groovy");
@@ -291,15 +296,16 @@ class MasterFileScriptLocatorTest {
     }
 
     @Test
-    void masterFileWithAPrefixGivesItsFreelyNamedScriptsThatPrefix() throws IOException {
+    void masterFileWithAPrefixGivesItsScriptsThatPrefix() throws IOException {
         master("master.xml", "classpath:/master-test/free/master.xml");
 
         assertThat(locator("master.xml").locate()).extracting(MigrationScript::id)
-                .containsExactly("P:classpath:/master-test/free/shared.groovy", "R:permissions");
+                .containsExactly("P:classpath:/master-test/free/shared.groovy",
+                        "P:classpath:/master-test/permissions.groovy");
     }
 
     @Test
-    void runOnChangeMakesAFreelyNamedScriptRepeatable() throws IOException {
+    void runOnChangeMakesAScriptRepeatable() throws IOException {
         file("refresh.groovy", "println 1");
         file("once.groovy", "println 2");
         file("also-once.groovy", "println 3");
@@ -316,37 +322,23 @@ class MasterFileScriptLocatorTest {
     }
 
     @Test
-    void namesOfTheConventionAndFreeNamesCanBeMixed() throws IOException {
+    void nameThatLooksLikeAVersionOrARepeatableScriptIsANameLikeAnyOther() throws IOException {
         file("1.0/V001__init-roles.groovy", "println 1");
-        file("1.0/create-admin.groovy", "println 2");
-        file("1.0/R__refresh.groovy", "println 3");
-        file("1.0/V1_typo.groovy", "println 4");
-        master("master.xml", "1.0/create-admin.groovy", "1.0/V001__init-roles.groovy", "1.0/R__refresh.groovy",
-                "1.0/V1_typo.groovy");
+        file("1.0/R__refresh.groovy", "println 2");
+        file("1.1/V001__init-roles.groovy", "println 3");
+        master("master.xml", "1.0/V001__init-roles.groovy", "1.0/R__refresh.groovy", "1.1/V001__init-roles.groovy");
 
         List<MigrationScript> scripts = locator("master.xml").locate();
 
-        assertThat(scripts).extracting(MigrationScript::id).containsExactly("P:1.0/create-admin.groovy", "V:1",
-                "R:refresh", "P:1.0/V1_typo.groovy");
-        assertThat(scripts).extracting(MigrationScript::fileName).containsExactly("1.0/create-admin.groovy",
-                "V001__init-roles.groovy", "R__refresh.groovy", "1.0/V1_typo.groovy");
-        assertThat(scripts).extracting(MigrationScript::type).containsExactly(ScriptType.VERSIONED,
-                ScriptType.VERSIONED, ScriptType.REPEATABLE, ScriptType.VERSIONED);
+        assertThat(scripts).extracting(MigrationScript::id).containsExactly("P:1.0/V001__init-roles.groovy",
+                "P:1.0/R__refresh.groovy", "P:1.1/V001__init-roles.groovy");
+        assertThat(scripts).extracting(MigrationScript::type).containsOnly(ScriptType.VERSIONED);
+        assertThat(ScriptCatalog.load(locator("master.xml")).size()).isEqualTo(3);
     }
 
     @Test
-    void runOnChangeIsRejectedWhereTheNameOrTheFileAlreadyDecides() throws IOException {
-        file("V1__one.groovy", "println 1");
-        file("R__refresh.groovy", "println 2");
+    void runOnChangeIsRejectedForAMasterFile() throws IOException {
         master("nested.xml");
-        file("master.xml", "<groovybase><include file=\"V1__one.groovy\" runOnChange=\"true\"/></groovybase>");
-
-        failure("master.xml").withMessageContaining("runOnChange cannot be given for 'V1__one.groovy'");
-
-        file("master.xml", "<groovybase><include file=\"R__refresh.groovy\" runOnChange=\"false\"/></groovybase>");
-
-        failure("master.xml").withMessageContaining("runOnChange cannot be given for 'R__refresh.groovy'");
-
         file("master.xml", "<groovybase><include file=\"nested.xml\" runOnChange=\"true\"/></groovybase>");
 
         failure("master.xml").withMessageContaining("runOnChange belongs to a script, but 'nested.xml' is a master"
@@ -363,7 +355,7 @@ class MasterFileScriptLocatorTest {
     }
 
     @Test
-    void freelyNamedScriptNeedsAnExtensionAndAPathThatFitsTheChangelog() throws IOException {
+    void scriptNeedsAnExtensionAndAPathThatFitsTheChangelog() throws IOException {
         file("init-roles", "println 1");
         master("master.xml", "init-roles");
 
@@ -377,20 +369,8 @@ class MasterFileScriptLocatorTest {
     }
 
     @Test
-    void twoFilesWithTheSameVersionAreRejectedByTheCatalog() throws IOException {
-        file("1.0/V1__one.groovy", "println 1");
-        file("1.1/V1__uno.groovy", "println 1");
-        master("master.xml", "1.0/V1__one.groovy", "1.1/V1__uno.groovy");
-
-        assertThatExceptionOfType(ScriptValidationException.class)
-                .isThrownBy(() -> ScriptCatalog.load(locator("master.xml")))
-                .withMessageContaining("Duplicate script version 1").withMessageContaining("1.0/V1__one.groovy")
-                .withMessageContaining("1.1/V1__uno.groovy");
-    }
-
-    @Test
     void documentThatIsNotXmlIsAnError() throws IOException {
-        file("master.xml", "V1__one.groovy\nV2__two.groovy\n");
+        file("master.xml", "one.groovy\nV2__two.groovy\n");
 
         failure("master.xml").withMessageContaining("master.xml is not a valid XML document");
     }
@@ -406,7 +386,7 @@ class MasterFileScriptLocatorTest {
 
     @Test
     void otherRootElementIsAnError() throws IOException {
-        file("master.xml", "<databaseChangeLog><include file=\"V1__one.groovy\"/></databaseChangeLog>");
+        file("master.xml", "<databaseChangeLog><include file=\"one.groovy\"/></databaseChangeLog>");
 
         failure("master.xml").withMessageContaining("the root element must be <groovybase>, not <databaseChangeLog>");
     }
@@ -420,13 +400,13 @@ class MasterFileScriptLocatorTest {
 
     @Test
     void unknownAttributeIsAnError() throws IOException {
-        file("V1__one.groovy", "println 1");
-        file("master.xml", "<groovybase><include file=\"V1__one.groovy\" relativeToChangelogFile=\"true\"/>"
+        file("one.groovy", "println 1");
+        file("master.xml", "<groovybase><include file=\"one.groovy\" relativeToChangelogFile=\"true\"/>"
                 + "</groovybase>");
 
         failure("master.xml").withMessageContaining("unknown attribute 'relativeToChangelogFile' of <include>");
 
-        file("master.xml", "<groovybase version=\"1\"><include file=\"V1__one.groovy\"/></groovybase>");
+        file("master.xml", "<groovybase version=\"1\"><include file=\"one.groovy\"/></groovybase>");
 
         failure("master.xml").withMessageContaining("unknown attribute 'version' of <groovybase>");
     }
@@ -444,16 +424,16 @@ class MasterFileScriptLocatorTest {
 
     @Test
     void pathWrittenAsTextIsAnError() throws IOException {
-        file("V1__one.groovy", "println 1");
-        file("master.xml", "<groovybase>V1__one.groovy</groovybase>");
+        file("one.groovy", "println 1");
+        file("master.xml", "<groovybase>one.groovy</groovybase>");
 
-        failure("master.xml").withMessageContaining("unexpected text 'V1__one.groovy' in <groovybase>");
+        failure("master.xml").withMessageContaining("unexpected text 'one.groovy' in <groovybase>");
 
-        file("master.xml", "<groovybase><include file=\"V1__one.groovy\">V2__two.groovy</include></groovybase>");
+        file("master.xml", "<groovybase><include file=\"one.groovy\">two.groovy</include></groovybase>");
 
-        failure("master.xml").withMessageContaining("unexpected text 'V2__two.groovy' in <include>");
+        failure("master.xml").withMessageContaining("unexpected text 'two.groovy' in <include>");
 
-        file("master.xml", "<groovybase><include file=\"V1__one.groovy\"><include file=\"x\"/></include>"
+        file("master.xml", "<groovybase><include file=\"one.groovy\"><include file=\"x\"/></include>"
                 + "</groovybase>");
 
         failure("master.xml").withMessageContaining("unknown element <include> inside <include>");

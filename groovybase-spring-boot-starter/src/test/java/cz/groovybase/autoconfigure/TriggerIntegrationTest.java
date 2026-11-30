@@ -27,7 +27,7 @@ class TriggerIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void eventPublishedWhileTheContextIsBuiltCreatesTheTriggerWithoutTheRunnerAndItsDatabase() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start("test.early-event=true");
 
@@ -39,7 +39,7 @@ class TriggerIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void runnerOfTheApplicationIsTheOneTheTriggerStarts() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start("test.custom-runner=true");
 
@@ -51,7 +51,7 @@ class TriggerIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     /** With lazy beans nothing but the trigger asks for the runner, and with it for the scripts. */
     @Test
     void invalidScriptStopsTheStartupAlsoWhenBeansAreCreatedLazily() {
-        script("not-a-script.groovy", "println 1");
+        script("broken.groovy", "// groovybase: no-such-directive=1\n");
 
         assertThatThrownBy(() -> start("spring.main.lazy-initialization=true"))
                 .hasRootCauseInstanceOf(ScriptValidationException.class);

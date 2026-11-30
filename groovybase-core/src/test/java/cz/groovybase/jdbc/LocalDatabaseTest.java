@@ -62,7 +62,7 @@ class LocalDatabaseTest {
         JdbcChangelogRepository changelog = new JdbcChangelogRepository(dataSource, "GB_CHANGELOG", false);
         changelog.ensureTable();
         changelog.recordInNewTransaction(
-                ChangelogEntry.success(MigrationScript.of("V1__a.groovy", "test:V1__a.groovy", "a"), now, 3, "host"));
+                ChangelogEntry.success(MigrationScript.of("a.groovy", "test:a.groovy", "a", false), now, 3, "host"));
         try (LockHandle handle = new JdbcMigrationLock(dataSource, "GB_LOCK", "owner", Duration.ofSeconds(30))
                 .acquire(Duration.ofSeconds(5))) {
             assertThat(handle.isValid()).isTrue();
@@ -75,8 +75,8 @@ class LocalDatabaseTest {
         JdbcChangelogRepository reopened = new JdbcChangelogRepository(LocalDatabase.open(engine, directory),
                 "GB_CHANGELOG", false);
         assertThat(reopened.joinsScriptTransaction()).isFalse();
-        assertThat(reopened.findAll()).containsOnlyKeys("V:1");
-        assertThat(reopened.findAll().get("V:1").executedAt()).isEqualTo(now);
+        assertThat(reopened.findAll()).containsOnlyKeys("P:a.groovy");
+        assertThat(reopened.findAll().get("P:a.groovy").executedAt()).isEqualTo(now);
     }
 
     @ParameterizedTest

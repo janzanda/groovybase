@@ -72,7 +72,6 @@ public final class JdbcSchema {
         return List.of(
                 "SCRIPT_ID " + platform.varchar(200) + " NOT NULL",
                 "SCRIPT_TYPE " + platform.varchar(10) + " NOT NULL",
-                "SCRIPT_VERSION " + platform.varchar(50),
                 "DESCRIPTION " + platform.varchar(200) + " NOT NULL",
                 "FILE_NAME " + platform.varchar(255) + " NOT NULL",
                 "CHECKSUM " + platform.varchar(64) + " NOT NULL",

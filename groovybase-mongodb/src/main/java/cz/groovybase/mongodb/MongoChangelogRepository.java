@@ -58,8 +58,8 @@ public class MongoChangelogRepository implements ChangelogRepository {
         Map<String, ChangelogEntry> entries = new LinkedHashMap<>();
         for (Document document : this.collection.find()) {
             ChangelogEntry entry = new ChangelogEntry(document.getString("_id"),
-                    ScriptType.valueOf(document.getString("scriptType")), document.getString("scriptVersion"),
-                    document.getString("description"), document.getString("fileName"), document.getString("checksum"),
+                    ScriptType.valueOf(document.getString("scriptType")), document.getString("description"),
+                    document.getString("fileName"), document.getString("checksum"),
                     ExecutionStatus.valueOf(document.getString("status")), document.getDate("executedAt").toInstant(),
                     ((Number) document.get("durationMs")).longValue(), document.getString("errorMessage"),
                     document.getString("executedBy"), ((Number) document.get("execCount")).intValue());
@@ -78,7 +78,6 @@ public class MongoChangelogRepository implements ChangelogRepository {
     public void recordInNewTransaction(ChangelogEntry entry) {
         List<Bson> changes = new ArrayList<>();
         changes.add(Updates.set("scriptType", entry.type().name()));
-        changes.add(Updates.set("scriptVersion", entry.version()));
         changes.add(Updates.set("description", entry.description()));
         changes.add(Updates.set("fileName", entry.fileName()));
         changes.add(Updates.set("checksum", entry.checksum()));

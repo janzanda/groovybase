@@ -57,7 +57,7 @@ abstract class AbstractJdbcChangelogRepositoryTest {
     }
 
     private static MigrationScript script(String fileName, String content) {
-        return MigrationScript.of(fileName, "test:" + fileName, content);
+        return MigrationScript.of(fileName, "test:" + fileName, content, false);
     }
 
     @Test
@@ -67,7 +67,7 @@ abstract class AbstractJdbcChangelogRepositoryTest {
 
     @Test
     void ensureTableCanBeCalledAgain() {
-        this.repository.recordInNewTransaction(ChangelogEntry.success(script("V1__a.groovy", "a"), NOW, 5, "host"));
+        this.repository.recordInNewTransaction(ChangelogEntry.success(script("a.groovy", "a"), NOW, 5, "host"));
 
         this.repository.ensureTable();
         new JdbcChangelogRepository(this.dataSource, this.table).ensureTable();
@@ -93,59 +93,59 @@ abstract class AbstractJdbcChangelogRepositoryTest {
 
     @Test
     void storesAndReadsAllFields() {
-        MigrationScript versioned = script("V001__init-roles.groovy", "println 1");
-        MigrationScript repeatable = script("R__refresh.groovy", "println 2");
+        MigrationScript once = script("1.0/init-roles.groovy", "println 1");
+        MigrationScript repeatable = MigrationScript.of("common/refresh.groovy", "test:b", "println 2", true);
 
-        this.repository.recordInNewTransaction(ChangelogEntry.success(versioned, NOW, 42, "host-a/1"));
+        this.repository.recordInNewTransaction(ChangelogEntry.success(once, NOW, 42, "host-a/1"));
         this.repository
                 .recordInNewTransaction(ChangelogEntry.failure(repeatable, NOW.plusSeconds(1), 7, "boom", "host-b/2"));
 
         Map<String, ChangelogEntry> entries = this.repository.findAll();
-        assertThat(entries).containsOnlyKeys("V:1", "R:refresh");
-        assertThat(entries.get("V:1")).isEqualTo(new ChangelogEntry("V:1", ScriptType.VERSIONED, "001", "init-roles",
-                "V001__init-roles.groovy", versioned.checksum(), ExecutionStatus.SUCCESS, NOW, 42, null, "host-a/1",
-                1));
-        assertThat(entries.get("R:refresh")).isEqualTo(new ChangelogEntry("R:refresh", ScriptType.REPEATABLE, null,
-                "refresh", "R__refresh.groovy", repeatable.checksum(), ExecutionStatus.FAILED, NOW.plusSeconds(1), 7,
-                "boom", "host-b/2", 1));
+        assertThat(entries).containsOnlyKeys("P:1.0/init-roles.groovy", "P:common/refresh.groovy");
+        assertThat(entries.get("P:1.0/init-roles.groovy")).isEqualTo(new ChangelogEntry("P:1.0/init-roles.groovy",
+                ScriptType.VERSIONED, "init-roles", "1.0/init-roles.groovy", once.checksum(), ExecutionStatus.SUCCESS,
+                NOW, 42, null, "host-a/1", 1));
+        assertThat(entries.get("P:common/refresh.groovy")).isEqualTo(new ChangelogEntry("P:common/refresh.groovy",
+                ScriptType.REPEATABLE, "refresh", "common/refresh.groovy", repeatable.checksum(),
+                ExecutionStatus.FAILED, NOW.plusSeconds(1), 7, "boom", "host-b/2", 1));
     }
 
     @Test
-    void storesAndReadsAScriptIdentifiedByItsPath() {
+    void storesAndReadsAScriptWithTheLongestPath() {
         String path = "release-10/" + "d/".repeat(84) + "init.groovy";
         assertThat(path).hasSize(MigrationScript.MAX_PATH_LENGTH);
-        MigrationScript once = MigrationScript.ofPath(path, "test:a", "println 1", false);
-        MigrationScript repeatable = MigrationScript.ofPath("common/refresh.groovy", "test:b", "println 2", true);
+        MigrationScript once = script(path, "println 1");
 
         this.repository.recordInNewTransaction(ChangelogEntry.success(once, NOW, 42, "host-a/1"));
-        this.repository.recordInNewTransaction(ChangelogEntry.success(repeatable, NOW, 7, "host-a/1"));
         this.repository.recordInNewTransaction(ChangelogEntry.success(once, NOW, 43, "host-a/1"));
 
         Map<String, ChangelogEntry> entries = this.repository.findAll();
-        assertThat(entries).containsOnlyKeys("P:" + path, "P:common/refresh.groovy");
-        assertThat(entries.get("P:" + path)).isEqualTo(new ChangelogEntry("P:" + path, ScriptType.VERSIONED, null,
-                "init", path, once.checksum(), ExecutionStatus.SUCCESS, NOW, 43, null, "host-a/1", 2));
-        assertThat(entries.get("P:common/refresh.groovy")).isEqualTo(new ChangelogEntry("P:common/refresh.groovy",
-                ScriptType.REPEATABLE, null, "refresh", "common/refresh.groovy", repeatable.checksum(),
-                ExecutionStatus.SUCCESS, NOW, 7, null, "host-a/1", 1));
+        assertThat(entries).containsOnlyKeys("P:" + path);
+        assertThat(entries.get("P:" + path)).isEqualTo(new ChangelogEntry("P:" + path, ScriptType.VERSIONED, "init",
+                path, once.checksum(), ExecutionStatus.SUCCESS, NOW, 43, null, "host-a/1", 2));
     }
 
     @Test
     void recordingAgainReplacesTheEntryAndCountsExecutions() {
-        MigrationScript broken = script("V2__load.groovy", "throw new RuntimeException()");
-        MigrationScript fixed = script("V2__load-fixed.groovy", "println 'ok'");
+        MigrationScript broken = script("load.groovy", "throw new RuntimeException()");
+        MigrationScript fixed = script("load.groovy", "println 'ok'");
+        ChangelogEntry success = ChangelogEntry.success(fixed, NOW.plusSeconds(60), 9, "other");
 
         this.repository.recordInNewTransaction(ChangelogEntry.failure(broken, NOW, 3, "first attempt", "host"));
         this.repository.recordInNewTransaction(ChangelogEntry.failure(broken, NOW, 3, "second attempt", "host"));
-        this.repository.recordInNewTransaction(ChangelogEntry.success(fixed, NOW.plusSeconds(60), 9, "other"));
+        // The same identity with another type, description and file name: the record takes them all over.
+        this.repository.recordInNewTransaction(new ChangelogEntry(success.scriptId(), ScriptType.REPEATABLE,
+                "load-fixed", "moved/load-fixed.groovy", success.checksum(), success.status(), success.executedAt(),
+                success.durationMs(), null, success.executedBy(), 1));
 
         Map<String, ChangelogEntry> entries = this.repository.findAll();
-        assertThat(entries).containsOnlyKeys("V:2");
-        ChangelogEntry entry = entries.get("V:2");
+        assertThat(entries).containsOnlyKeys("P:load.groovy");
+        ChangelogEntry entry = entries.get("P:load.groovy");
         assertThat(entry.status()).isEqualTo(ExecutionStatus.SUCCESS);
         assertThat(entry.errorMessage()).isNull();
         assertThat(entry.execCount()).isEqualTo(3);
-        assertThat(entry.fileName()).isEqualTo("V2__load-fixed.groovy");
+        assertThat(entry.type()).isEqualTo(ScriptType.REPEATABLE);
+        assertThat(entry.fileName()).isEqualTo("moved/load-fixed.groovy");
         assertThat(entry.description()).isEqualTo("load-fixed");
         assertThat(entry.checksum()).isEqualTo(fixed.checksum());
         assertThat(entry.executedAt()).isEqualTo(NOW.plusSeconds(60));
@@ -155,7 +155,7 @@ abstract class AbstractJdbcChangelogRepositoryTest {
     @Test
     void recordJoinsTheCallersTransaction() {
         TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(this.dataSource));
-        MigrationScript script = script("V3__tx.groovy", "x");
+        MigrationScript script = script("tx.groovy", "x");
 
         tx.executeWithoutResult(status -> {
             this.repository.record(ChangelogEntry.success(script, NOW, 1, "host"));
@@ -164,7 +164,7 @@ abstract class AbstractJdbcChangelogRepositoryTest {
         assertThat(this.repository.findAll()).isEmpty();
 
         tx.executeWithoutResult(status -> this.repository.record(ChangelogEntry.success(script, NOW, 1, "host")));
-        assertThat(this.repository.findAll()).containsOnlyKeys("V:3");
+        assertThat(this.repository.findAll()).containsOnlyKeys("P:tx.groovy");
     }
 
     @Test
@@ -172,9 +172,9 @@ abstract class AbstractJdbcChangelogRepositoryTest {
         String message = "x".repeat(5000);
 
         this.repository
-                .recordInNewTransaction(ChangelogEntry.failure(script("V4__e.groovy", "x"), NOW, 1, message, "host"));
+                .recordInNewTransaction(ChangelogEntry.failure(script("e.groovy", "x"), NOW, 1, message, "host"));
 
-        String stored = this.repository.findAll().get("V:4").errorMessage();
+        String stored = this.repository.findAll().get("P:e.groovy").errorMessage();
         assertThat(stored).hasSize(ChangelogEntry.MAX_ERROR_LENGTH).endsWith("...");
     }
 
@@ -183,18 +183,18 @@ abstract class AbstractJdbcChangelogRepositoryTest {
         String message = "\u20AC".repeat(5000);
 
         this.repository
-                .recordInNewTransaction(ChangelogEntry.failure(script("V4__e.groovy", "x"), NOW, 1, message, "host"));
+                .recordInNewTransaction(ChangelogEntry.failure(script("e.groovy", "x"), NOW, 1, message, "host"));
 
-        String stored = this.repository.findAll().get("V:4").errorMessage();
+        String stored = this.repository.findAll().get("P:e.groovy").errorMessage();
         assertThat(stored).isEqualTo("\u20AC".repeat(ChangelogEntry.MAX_ERROR_LENGTH - 3) + "...");
     }
 
     @Test
     void missingErrorMessageIsStillRecordedAsFailure() {
         this.repository
-                .recordInNewTransaction(ChangelogEntry.failure(script("V5__e.groovy", "x"), NOW, 1, null, "host"));
+                .recordInNewTransaction(ChangelogEntry.failure(script("e.groovy", "x"), NOW, 1, null, "host"));
 
-        assertThat(this.repository.findAll().get("V:5").errorMessage()).isEqualTo("(no message)");
+        assertThat(this.repository.findAll().get("P:e.groovy").errorMessage()).isEqualTo("(no message)");
     }
 
     @Test
@@ -203,9 +203,9 @@ abstract class AbstractJdbcChangelogRepositoryTest {
         JdbcChangelogRepository qualifiedRepository = new JdbcChangelogRepository(this.dataSource, qualified);
 
         qualifiedRepository.ensureTable();
-        qualifiedRepository.recordInNewTransaction(ChangelogEntry.success(script("V1__a.groovy", "a"), NOW, 1, "h"));
+        qualifiedRepository.recordInNewTransaction(ChangelogEntry.success(script("a.groovy", "a"), NOW, 1, "h"));
 
-        assertThat(qualifiedRepository.findAll()).containsOnlyKeys("V:1");
+        assertThat(qualifiedRepository.findAll()).containsOnlyKeys("P:a.groovy");
         assertThat(new JdbcTemplate(this.dataSource).queryForObject("SELECT COUNT(*) FROM " + qualified,
                 Integer.class)).isEqualTo(1);
     }

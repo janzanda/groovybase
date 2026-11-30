@@ -33,6 +33,6 @@ class SpringBootTestUsageTest {
         assertThat(this.jdbc.queryForList("SELECT NAME FROM APP_ROLE ORDER BY NAME", String.class))
                 .containsExactly("ADMIN", "EDITOR", "READER");
         assertThat(this.jdbc.queryForList("SELECT SCRIPT_ID FROM GB_CHANGELOG ORDER BY SCRIPT_ID", String.class))
-                .containsExactly("R:refresh-role-descriptions", "V:1");
+                .containsExactly("P:init-roles.groovy", "P:refresh-role-descriptions.groovy");
     }
 }

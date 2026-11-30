@@ -11,9 +11,7 @@ import cz.groovybase.changelog.ChangelogEntry;
 import cz.groovybase.changelog.ExecutionStatus;
 import cz.groovybase.runner.PlannedScript.Reason;
 import cz.groovybase.script.MigrationScript;
-import cz.groovybase.script.ScriptOrder;
 import cz.groovybase.script.ScriptType;
-import cz.groovybase.script.ScriptVersion;
 
 /**
  * Decides which scripts to execute by comparing the scripts of the application with the changelog.
@@ -21,9 +19,9 @@ import cz.groovybase.script.ScriptVersion;
  * <ul>
  * <li>a script without a changelog entry is executed,</li>
  * <li>a script whose last execution failed is executed again (whether or not it changed),</li>
- * <li>a successfully executed versioned script is never executed again; if its checksum changed,
- * that is an error or a warning depending on the policy,</li>
- * <li>a successfully executed repeatable script is executed again when its checksum changed.</li>
+ * <li>a successfully executed script is never executed again; if its checksum changed, that is an
+ * error or a warning depending on the policy,</li>
+ * <li>unless it is repeatable: then it is executed again when its checksum changed.</li>
  * </ul>
  */
 public final class MigrationPlanner {
@@ -32,45 +30,24 @@ public final class MigrationPlanner {
     }
 
     /**
-     * Plans scripts that are ordered by version.
-     *
      * @param scripts   scripts in execution order
      * @param changelog changelog entries keyed by script identity
-     * @param policy    handling of changed versioned scripts
-     * @throws ChecksumMismatchException if a versioned script changed and the policy is {@code FAIL}
+     * @param policy    handling of a changed script that is executed once
+     * @throws ChecksumMismatchException if such a script changed and the policy is {@code FAIL}
      */
     public static MigrationPlan plan(List<MigrationScript> scripts, Map<String, ChangelogEntry> changelog,
             ChecksumMismatchPolicy policy) {
-        return plan(scripts, ScriptOrder.BY_VERSION, changelog, policy);
-    }
-
-    /**
-     * @param scripts   scripts in execution order
-     * @param order     what that order is based on; it decides what counts as a script executed out of order
-     * @param changelog changelog entries keyed by script identity
-     * @param policy    handling of changed versioned scripts
-     * @throws ChecksumMismatchException if a versioned script changed and the policy is {@code FAIL}
-     */
-    public static MigrationPlan plan(List<MigrationScript> scripts, ScriptOrder order,
-            Map<String, ChangelogEntry> changelog, ChecksumMismatchPolicy policy) {
         List<PlannedScript> toRun = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         List<String> mismatches = new ArrayList<>();
         Set<String> known = new HashSet<>();
         int upToDate = 0;
-        HighestVersion highest = order == ScriptOrder.BY_VERSION ? highestSuccessfulVersion(changelog) : null;
-        Map<String, String> executedLater = order == ScriptOrder.AS_LISTED ? executedLater(scripts, changelog)
-                : Map.of();
+        Map<String, String> executedLater = executedLater(scripts, changelog);
 
         for (MigrationScript script : scripts) {
             known.add(script.id());
             ChangelogEntry entry = changelog.get(script.id());
             if (entry == null) {
-                if (script.type() == ScriptType.VERSIONED && highest != null
-                        && script.version().compareTo(highest.version()) < 0) {
-                    warnings.add("Script " + script.fileName() + " has a lower version than the already executed "
-                            + highest.fileName() + "; it is executed out of order");
-                }
                 if (executedLater.containsKey(script.id())) {
                     warnings.add("Script " + script.fileName() + " is listed before the already executed "
                             + executedLater.get(script.id()) + "; it is executed out of order");
@@ -95,9 +72,9 @@ public final class MigrationPlanner {
         if (!mismatches.isEmpty()) {
             if (policy == ChecksumMismatchPolicy.FAIL) {
                 throw new ChecksumMismatchException("Already executed script" + (mismatches.size() == 1 ? " was" : "s were")
-                        + " modified: " + String.join("; ", mismatches) + ". Executed versioned scripts must not"
-                        + " change; put the change into a new script, or set groovybase.checksum-mismatch=warn"
-                        + " to tolerate it.");
+                        + " modified: " + String.join("; ", mismatches) + ". A script that has been executed must"
+                        + " not change, unless the master file gives it runOnChange=\"true\"; put the change into a"
+                        + " new script, or set groovybase.checksum-mismatch=warn to tolerate it.");
             }
             for (String mismatch : mismatches) {
                 warnings.add("Already executed script was modified and is NOT executed again: " + mismatch);
@@ -128,29 +105,5 @@ public final class MigrationPlanner {
             }
         }
         return result;
-    }
-
-    private static HighestVersion highestSuccessfulVersion(Map<String, ChangelogEntry> changelog) {
-        HighestVersion highest = null;
-        for (ChangelogEntry entry : changelog.values()) {
-            if (entry.type() != ScriptType.VERSIONED || entry.status() != ExecutionStatus.SUCCESS
-                    || entry.version() == null) {
-                continue;
-            }
-            ScriptVersion version;
-            try {
-                version = ScriptVersion.parse(entry.version());
-            }
-            catch (IllegalArgumentException ex) {
-                continue;
-            }
-            if (highest == null || version.compareTo(highest.version()) > 0) {
-                highest = new HighestVersion(version, entry.fileName());
-            }
-        }
-        return highest;
-    }
-
-    private record HighestVersion(ScriptVersion version, String fileName) {
     }
 }

@@ -6,24 +6,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import cz.groovybase.runner.GroovyBaseRunner;
 import cz.groovybase.runner.MigrationPhase;
+import cz.groovybase.script.ScriptLocator;
 import cz.groovybase.script.ScriptValidationException;
 
 /**
  * Configuration properties: switching groovybase off, validation at startup, table names and the
- * external script directory.
+ * master file.
  */
 @Timeout(120)
 class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
@@ -40,7 +41,7 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void defaultsUseJdbcTransactionsOfTheApplication() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start();
 
@@ -49,7 +50,7 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(properties.getMode()).isEqualTo(GroovyBaseMode.AUTO);
         assertThat(properties.getTable()).isEqualTo("GB_CHANGELOG");
         assertThat(properties.getLockTable()).isEqualTo("GB_LOCK");
-        assertThat(properties.getExternalDir()).isEmpty();
+        assertThat(properties.getMasterFile()).isEqualTo(masterFile());
         assertThat(properties.isBlockReadiness()).isTrue();
         assertThat(properties.getFailAction()).isEqualTo(FailAction.EXIT);
         assertThat(tableExists(context, "GB_CHANGELOG")).isTrue();
@@ -58,8 +59,8 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void applicationWithoutTransactionManagerGetsPlainJdbcTransactions() {
-        eventScript("V1__one.groovy", "one");
-        script("V2__two.groovy", """
+        eventScript("one.groovy", "one");
+        script("two.groovy", """
                 import org.springframework.transaction.support.TransactionSynchronizationManager
                 jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)',
                         'tx=' + TransactionSynchronizationManager.isActualTransactionActive())
@@ -72,12 +73,12 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(context.getBeanNamesForType(PlatformTransactionManager.class)).isEmpty();
         assertThat(exitCodes(context)).containsExactly(ExitCodes.SCRIPT_FAILED);
         assertThat(events(context)).containsExactly("one");
-        assertThat(changelogIds(context)).containsExactly("V:1", "V:2");
+        assertThat(changelogIds(context)).containsExactly("P:one.groovy", "P:two.groovy");
     }
 
     @Test
     void exitHandlerThatThrowsFailsTheStartupInsteadOfEndingTheJvm() {
-        script("V1__one.groovy", "throw new IllegalStateException('import failed')");
+        script("one.groovy", "throw new IllegalStateException('import failed')");
 
         assertThatThrownBy(() -> start("test.exit=throw")).isInstanceOf(IllegalStateException.class)
                 .hasMessage("groovybase failed with exit code 1");
@@ -85,7 +86,7 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void enabledFalseSwitchesEverythingOff() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start("groovybase.enabled=false");
 
@@ -97,9 +98,9 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void modeOffSwitchesEverythingOff() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
         // an invalid script would fail the startup if groovybase were active
-        script("not-a-script.groovy", "println 1");
+        script("broken.groovy", "// groovybase: no-such-directive=1\n");
 
         ConfigurableApplicationContext context = start("groovybase.mode=off");
 
@@ -119,39 +120,64 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void customTableNamesAreUsed() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start("groovybase.table=APP_SCRIPT_LOG",
                 "groovybase.lock-table=APP_SCRIPT_LOCK");
 
         assertThat(jdbc(context).queryForList("SELECT SCRIPT_ID FROM APP_SCRIPT_LOG", String.class))
-                .containsExactly("V:1");
+                .containsExactly("P:one.groovy");
         assertThat(jdbc(context).queryForObject("SELECT COUNT(*) FROM APP_SCRIPT_LOCK", Integer.class)).isEqualTo(1);
         assertThat(tableExists(context, "GB_CHANGELOG")).isFalse();
         assertThat(tableExists(context, "GB_LOCK")).isFalse();
     }
 
     @Test
-    void duplicateVersionFailsTheStartup() {
-        eventScript("V1__one.groovy", "one");
-        eventScript("V001__uno.groovy", "uno");
+    void applicationWithoutAMasterFileAtTheDefaultLocationHasNoScripts() {
+        GenericApplicationContext withoutMasterFile = new GenericApplicationContext();
+        withoutMasterFile.setClassLoader(new FilteredClassLoader(new ClassPathResource("groovybase/master.xml")));
+        GroovyBaseProperties defaults = new GroovyBaseProperties();
+        assertThat(defaults.getMasterFile()).isEqualTo("classpath:/groovybase/master.xml");
 
-        assertThatThrownBy(() -> start()).hasRootCauseInstanceOf(ScriptValidationException.class)
-                .rootCause().hasMessageContaining("Duplicate script version 1").hasMessageContaining("V1__one.groovy")
-                .hasMessageContaining("V001__uno.groovy");
+        ScriptLocator locator = new GroovyBaseAutoConfiguration().groovyBaseScriptLocator(defaults, withoutMasterFile);
+
+        assertThat(locator.locate()).isEmpty();
     }
 
     @Test
-    void scriptWithInvalidNameFailsTheStartup() {
-        eventScript("V1_one.groovy", "one");
+    void masterFileThatWasConfiguredMustExist() {
+        assertThatThrownBy(() -> startApplication(false, "groovybase.master-file=classpath:/no-such/master.xml"))
+                .hasRootCauseInstanceOf(ScriptValidationException.class).rootCause()
+                .hasMessageContaining("classpath:/no-such/master.xml").hasMessageContaining("does not exist");
+    }
+
+    @Test
+    void nameOfAScriptHasNoMeaning() {
+        eventScript("V2__two.groovy", "two");
+        eventScript("V1__one.groovy", "one");
+        eventScript("R__again.groovy", "again");
+        start().close();
+        eventScript("V0__zero.groovy", "zero");
+
+        ConfigurableApplicationContext second = start();
+
+        assertThat(events(second)).containsExactly("two", "one", "again", "zero");
+        assertThat(changelogIds(second)).containsExactly("P:R__again.groovy", "P:V0__zero.groovy",
+                "P:V1__one.groovy", "P:V2__two.groovy");
+        assertThat(changelogRow(second, "P:R__again.groovy")).containsEntry("script_type", "VERSIONED");
+    }
+
+    @Test
+    void scriptWithoutAFileExtensionFailsTheStartup() {
+        eventScript("one", "one");
 
         assertThatThrownBy(() -> start()).hasRootCauseInstanceOf(ScriptValidationException.class).rootCause()
-                .hasMessageContaining("V1_one.groovy");
+                .hasMessageContaining("'one' has no file extension");
     }
 
     @Test
     void scriptWithUnknownDirectiveFailsTheStartup() {
-        script("V1__one.groovy", "// groovybase: transactinal=false\nprintln 1\n");
+        script("one.groovy", "// groovybase: transactinal=false\nprintln 1\n");
 
         assertThatThrownBy(() -> start()).hasRootCauseInstanceOf(ScriptValidationException.class).rootCause()
                 .hasMessageContaining("transactinal");
@@ -182,50 +208,18 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     }
 
     @Test
-    void externalDirectoryIsNotReadUnlessConfigured(@TempDir Path externalDir) throws IOException {
-        eventScript("V1__one.groovy", "one");
-        Files.writeString(externalDir.resolve("V2__external.groovy"),
-                "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('from the external directory')\")\n");
-
-        ConfigurableApplicationContext withoutExternalDir = start();
-
-        assertThat(events(withoutExternalDir)).containsExactly("one");
-        withoutExternalDir.close();
-
-        ConfigurableApplicationContext withExternalDir = start("groovybase.external-dir=" + externalDir);
-
-        assertThat(events(withExternalDir)).containsExactly("one", "from the external directory");
-        assertThat(changelogIds(withExternalDir)).containsExactly("V:1", "V:2");
-    }
-
-    @Test
-    void externalScriptWithTheVersionOfABundledScriptFailsTheStartup(@TempDir Path externalDir)
-            throws IOException {
-        eventScript("V1__one.groovy", "one");
-        Files.writeString(externalDir.resolve("V1__override.groovy"), "println 'not allowed to replace V1'\n");
-
-        assertThatThrownBy(() -> start("groovybase.external-dir=" + externalDir))
-                .hasRootCauseInstanceOf(ScriptValidationException.class);
-    }
-
-    @Test
-    void missingExternalDirectoryFailsTheStartup(@TempDir Path parent) {
-        assertThatThrownBy(() -> start("groovybase.external-dir=" + parent.resolve("not-mounted")))
-                .hasStackTraceContaining("groovybase.external-dir").hasStackTraceContaining("is not a directory");
-    }
-
-    @Test
     void configurationMetadataDescribesTheProperties() throws IOException {
         String metadata;
         try (InputStream in = getClass().getResourceAsStream("/META-INF/spring-configuration-metadata.json")) {
             assertThat(in).as("spring-configuration-metadata.json generated by the annotation processor").isNotNull();
             metadata = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
-        for (String property : new String[] { "enabled", "mode", "locations", "table", "lock-table", "lock-timeout",
-                "lock-ttl", "checksum-mismatch", "block-readiness", "fail-action", "external-dir", "transactional",
-                "trigger-event", "dependencies", "dependencies-timeout", "dependencies-on-timeout" }) {
+        for (String property : new String[] { "enabled", "mode", "master-file", "table", "lock-table", "lock-timeout",
+                "lock-ttl", "checksum-mismatch", "block-readiness", "fail-action", "transactional", "trigger-event",
+                "dependencies", "dependencies-timeout", "dependencies-on-timeout" }) {
             assertThat(metadata).contains("\"name\": \"groovybase." + property + "\"");
         }
+        assertThat(metadata).doesNotContain("groovybase.locations").doesNotContain("groovybase.external-dir");
         assertThat(metadata).contains("\"description\": \"Whether groovybase is enabled.\"").contains("run-once")
                 .contains("stay-unready").contains("\"value\": \"exception\"").contains("\"value\": \"error\"");
     }

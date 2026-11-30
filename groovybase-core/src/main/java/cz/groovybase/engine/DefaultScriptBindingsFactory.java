@@ -61,8 +61,8 @@ public class DefaultScriptBindingsFactory implements ScriptBindingsFactory {
     }
 
     /**
-     * Logger name of a script: the file name without extension, with dots replaced so that a dotted
-     * version does not create logger hierarchy levels.
+     * Logger name of a script: its path without the extension, with dots replaced so that a directory
+     * such as {@code 1.0} does not create logger hierarchy levels.
      */
     public static String loggerName(MigrationScript script) {
         String name = script.fileName();

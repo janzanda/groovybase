@@ -14,13 +14,11 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import cz.groovybase.runner.MigrationPhase;
-import cz.groovybase.script.ScriptCatalog;
-import cz.groovybase.script.ScriptOrder;
 import cz.groovybase.script.ScriptValidationException;
 
 /**
- * {@code groovybase.master-file}: the scripts and their order come from a master file instead of from
- * {@code groovybase.locations}.
+ * {@code groovybase.master-file}: master files a test writes by hand, with directories, nested master
+ * files and a changing order. The other integration tests leave the master file to their base class.
  */
 @Timeout(120)
 class MasterFileIntegrationTest extends AbstractGroovyBaseIntegrationTest {
@@ -53,29 +51,30 @@ class MasterFileIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         }
     }
 
-    private String masterFileProperty() {
-        return "groovybase.master-file=" + this.scriptDir.toUri() + "master.xml";
+    /** Starts the application with the master file the test wrote into its directory. */
+    private ConfigurableApplicationContext startWithMasterFile() {
+        return startApplication(false, "groovybase.master-file=" + masterFile());
     }
 
     @Test
     void scriptsRunInTheOrderOfTheMasterFile() {
-        master("master.xml", "1.1/V10__ten.groovy", "1.0/master.xml", "R__refresh.groovy");
-        master("1.0/master.xml", "V2__two.groovy", "../1.1/V1__one.groovy");
-        eventScriptIn("1.1/V10__ten.groovy", "ten");
-        eventScriptIn("1.1/V1__one.groovy", "one");
-        eventScriptIn("1.0/V2__two.groovy", "two");
-        eventScriptIn("R__refresh.groovy", "refresh");
-        // In the directory groovybase.locations points to, but in no master file: neither run nor validated.
-        script("helper.groovy", "throw new IllegalStateException('must not run')");
-        eventScript("V99__not-listed.groovy", "not listed");
+        master("master.xml", "1.1/ten.groovy", "1.0/master.xml", "refresh.groovy");
+        master("1.0/master.xml", "two.groovy", "../1.1/one.groovy");
+        eventScriptIn("1.1/ten.groovy", "ten");
+        eventScriptIn("1.1/one.groovy", "one");
+        eventScriptIn("1.0/two.groovy", "two");
+        eventScriptIn("refresh.groovy", "refresh");
+        // Next to the master file, but listed in none: neither run nor validated.
+        write("helper.groovy", "throw new IllegalStateException('must not run')");
+        write("not-a-script", "// groovybase: no-such-directive=1\n");
 
-        ConfigurableApplicationContext context = start(masterFileProperty());
+        ConfigurableApplicationContext context = startWithMasterFile();
 
         assertThat(state(context).phase()).isEqualTo(MigrationPhase.SUCCEEDED);
         assertThat(exitCodes(context)).isEmpty();
-        assertThat(context.getBean(ScriptCatalog.class).order()).isEqualTo(ScriptOrder.AS_LISTED);
         assertThat(events(context)).containsExactly("ten", "two", "one", "refresh");
-        assertThat(changelogIds(context)).containsExactly("R:refresh", "V:1", "V:10", "V:2");
+        assertThat(changelogIds(context)).containsExactly("P:1.0/two.groovy", "P:1.1/one.groovy", "P:1.1/ten.groovy",
+                "P:refresh.groovy");
     }
 
     @Test
@@ -85,23 +84,25 @@ class MasterFileIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
         assertThat(state(context).phase()).isEqualTo(MigrationPhase.SUCCEEDED);
         assertThat(events(context)).containsExactly("three", "refresh", "one");
-        assertThat(changelogIds(context)).containsExactly("R:refresh", "V:1", "V:3");
+        assertThat(changelogIds(context)).containsExactly("P:1.0/one.groovy", "P:1.0/refresh.groovy",
+                "P:1.1/three.groovy");
+        assertThat(changelogRow(context, "P:1.0/refresh.groovy")).containsEntry("script_type", "REPEATABLE");
     }
 
     @Test
-    void switchingFromLocationsToAMasterFileRunsNothingAgain() {
-        eventScript("V1__one.groovy", "one");
-        eventScript("V2__two.groovy", "two");
-        eventScript("R__refresh.groovy", "refresh");
-        ConfigurableApplicationContext first = start();
+    void listingTheSameScriptsInAnotherOrderRunsNothingAgain() {
+        master("master.xml", "one.groovy", "two.groovy", "refresh.groovy");
+        eventScriptIn("one.groovy", "one");
+        eventScriptIn("two.groovy", "two");
+        eventScriptIn("refresh.groovy", "refresh");
+        ConfigurableApplicationContext first = startWithMasterFile();
         assertThat(events(first)).containsExactly("one", "two", "refresh");
-        assertThat(first.getBean(ScriptCatalog.class).order()).isEqualTo(ScriptOrder.BY_VERSION);
         first.close();
 
         // The same scripts, now listed in another order, and one new script at the end.
-        master("master.xml", "R__refresh.groovy", "V2__two.groovy", "V1__one.groovy", "next/V3__three.groovy");
-        eventScriptIn("next/V3__three.groovy", "three");
-        ConfigurableApplicationContext second = start(masterFileProperty());
+        master("master.xml", "refresh.groovy", "two.groovy", "one.groovy", "next/three.groovy");
+        eventScriptIn("next/three.groovy", "three");
+        ConfigurableApplicationContext second = startWithMasterFile();
 
         assertThat(state(second).phase()).isEqualTo(MigrationPhase.SUCCEEDED);
         assertThat(state(second).executed()).isEqualTo(1);
@@ -109,7 +110,7 @@ class MasterFileIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     }
 
     @Test
-    void freelyNamedScriptsAreIdentifiedByTheirPath() {
+    void scriptsAreIdentifiedByTheirPath() {
         write("master.xml", """
                 <groovybase>
                     <include file="1.0/init.groovy"/>
@@ -123,49 +124,49 @@ class MasterFileIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         eventScriptIn("1.1/init.groovy", "init 1.1");
         eventScriptIn("1.1/V7__seven.groovy", "seven");
 
-        ConfigurableApplicationContext first = start(masterFileProperty());
+        ConfigurableApplicationContext first = startWithMasterFile();
 
         assertThat(state(first).phase()).isEqualTo(MigrationPhase.SUCCEEDED);
         assertThat(events(first)).containsExactly("init 1.0", "refresh", "init 1.1", "seven");
-        assertThat(changelogIds(first)).containsExactly("P:1.0/init.groovy", "P:1.1/init.groovy",
-                "P:common/refresh.groovy", "V:7");
+        assertThat(changelogIds(first)).containsExactly("P:1.0/init.groovy", "P:1.1/V7__seven.groovy",
+                "P:1.1/init.groovy", "P:common/refresh.groovy");
         assertThat(changelogRow(first, "P:1.0/init.groovy")).containsEntry("script_type", "VERSIONED")
-                .containsEntry("script_version", null).containsEntry("description", "init")
-                .containsEntry("file_name", "1.0/init.groovy");
+                .containsEntry("description", "init").containsEntry("file_name", "1.0/init.groovy")
+                .doesNotContainKey("script_version");
         assertThat(changelogRow(first, "P:common/refresh.groovy")).containsEntry("script_type", "REPEATABLE");
         first.close();
 
         // Nothing changed: nothing runs.
-        ConfigurableApplicationContext second = start(masterFileProperty());
+        ConfigurableApplicationContext second = startWithMasterFile();
         assertThat(state(second).executed()).isZero();
         second.close();
 
         // A changed runOnChange script runs again; the others stay as they are.
         eventScriptIn("common/refresh.groovy", "refresh again");
-        ConfigurableApplicationContext third = start(masterFileProperty());
+        ConfigurableApplicationContext third = startWithMasterFile();
         assertThat(state(third).executed()).isEqualTo(1);
         assertThat(events(third)).containsExactly("init 1.0", "refresh", "init 1.1", "seven", "refresh again");
         third.close();
 
-        // A changed script that runs once is the same error as a changed versioned script.
+        // A changed script that runs once is an error.
         eventScriptIn("1.0/init.groovy", "init 1.0 changed");
-        ConfigurableApplicationContext fourth = start(masterFileProperty());
+        ConfigurableApplicationContext fourth = startWithMasterFile();
         assertThat(exitCodes(fourth)).containsExactly(ExitCodes.VALIDATION_FAILED);
         assertThat(state(fourth).message()).contains("1.0/init.groovy");
         assertThat(events(fourth)).doesNotContain("init 1.0 changed");
     }
 
     @Test
-    void movedFreelyNamedScriptIsANewScript() {
+    void movedScriptIsANewScript() {
         master("master.xml", "1.0/init.groovy");
         eventScriptIn("1.0/init.groovy", "init");
-        ConfigurableApplicationContext first = start(masterFileProperty());
+        ConfigurableApplicationContext first = startWithMasterFile();
         assertThat(changelogIds(first)).containsExactly("P:1.0/init.groovy");
         first.close();
 
         master("master.xml", "setup/init.groovy");
         eventScriptIn("setup/init.groovy", "init");
-        ConfigurableApplicationContext second = start(masterFileProperty());
+        ConfigurableApplicationContext second = startWithMasterFile();
 
         assertThat(state(second).executed()).isEqualTo(1);
         assertThat(events(second)).containsExactly("init", "init");
@@ -173,29 +174,21 @@ class MasterFileIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     }
 
     @Test
-    void freelyNamedScriptOutsideAMasterFileIsStillAnError() {
-        script("init.groovy", "println 1");
-
-        assertThatThrownBy(() -> start()).hasRootCauseInstanceOf(ScriptValidationException.class).rootCause()
-                .hasMessageContaining("Invalid script name 'init.groovy'");
-    }
-
-    @Test
     void failedScriptStopsTheScriptsListedAfterIt() {
-        master("master.xml", "V2__two.groovy", "V1__one.groovy", "V3__three.groovy");
-        eventScriptIn("V2__two.groovy", "two");
-        write("V1__one.groovy", "throw new IllegalStateException('one is broken')\n");
-        eventScriptIn("V3__three.groovy", "three");
+        master("master.xml", "two.groovy", "one.groovy", "three.groovy");
+        eventScriptIn("two.groovy", "two");
+        write("one.groovy", "throw new IllegalStateException('one is broken')\n");
+        eventScriptIn("three.groovy", "three");
 
-        ConfigurableApplicationContext first = start(masterFileProperty());
+        ConfigurableApplicationContext first = startWithMasterFile();
 
         assertThat(exitCodes(first)).containsExactly(ExitCodes.SCRIPT_FAILED);
         assertThat(events(first)).containsExactly("two");
-        assertThat(changelogIds(first)).containsExactly("V:1", "V:2");
+        assertThat(changelogIds(first)).containsExactly("P:one.groovy", "P:two.groovy");
         first.close();
 
-        eventScriptIn("V1__one.groovy", "one");
-        ConfigurableApplicationContext second = start(masterFileProperty());
+        eventScriptIn("one.groovy", "one");
+        ConfigurableApplicationContext second = startWithMasterFile();
 
         assertThat(exitCodes(second)).isEmpty();
         assertThat(events(second)).containsExactly("two", "one", "three");
@@ -203,23 +196,34 @@ class MasterFileIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void missingMasterFileFailsTheStartup() {
-        assertThatThrownBy(() -> start(masterFileProperty())).hasRootCauseInstanceOf(ScriptValidationException.class)
+        assertThatThrownBy(this::startWithMasterFile).hasRootCauseInstanceOf(ScriptValidationException.class)
                 .rootCause().hasMessageContaining("master.xml").hasMessageContaining("does not exist");
     }
 
     @Test
     void masterFileThatListsAMissingScriptFailsTheStartup() {
-        master("master.xml", "V1__one.groovy");
+        master("master.xml", "one.groovy");
 
-        assertThatThrownBy(() -> start(masterFileProperty())).hasRootCauseInstanceOf(ScriptValidationException.class)
-                .rootCause().hasMessageContaining("includes 'V1__one.groovy'").hasMessageContaining("does not exist");
+        assertThatThrownBy(this::startWithMasterFile).hasRootCauseInstanceOf(ScriptValidationException.class)
+                .rootCause().hasMessageContaining("includes 'one.groovy'").hasMessageContaining("does not exist");
     }
 
     @Test
-    void masterFileCannotBeCombinedWithAnExternalDirectory() {
-        master("master.xml");
+    void scriptOutsideTheDirectoryOfTheMasterFileIsListedWithItsLocation() throws IOException {
+        Path elsewhere = Files.createTempDirectory(this.scriptDir.getParent(), "elsewhere");
+        Files.writeString(elsewhere.resolve("external.groovy"),
+                "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('from another directory')\")\n");
+        eventScriptIn("one.groovy", "one");
+        master("master.xml", "one.groovy");
+        ConfigurableApplicationContext first = startWithMasterFile();
+        assertThat(events(first)).containsExactly("one");
+        first.close();
 
-        assertThatThrownBy(() -> start(masterFileProperty(), "groovybase.external-dir=" + this.scriptDir))
-                .hasStackTraceContaining("groovybase.master-file and groovybase.external-dir cannot be combined");
+        master("master.xml", "one.groovy", elsewhere.resolve("external.groovy").toUri().toString());
+        ConfigurableApplicationContext second = startWithMasterFile();
+
+        assertThat(events(second)).containsExactly("one", "from another directory");
+        assertThat(changelogIds(second)).hasSize(2).first().asString().startsWith("P:file:")
+                .endsWith("/external.groovy");
     }
 }

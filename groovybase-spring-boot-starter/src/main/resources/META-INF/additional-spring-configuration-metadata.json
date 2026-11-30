@@ -7,10 +7,8 @@
       "defaultValue": true
     },
     {
-      "name": "groovybase.locations",
-      "defaultValue": [
-        "classpath*:/groovybase/*.groovy"
-      ]
+      "name": "groovybase.master-file",
+      "defaultValue": "classpath:/groovybase/master.xml"
     }
   ],
   "hints": [
@@ -57,11 +55,11 @@
       "values": [
         {
           "value": "fail",
-          "description": "A modified, already executed versioned script fails the run."
+          "description": "A script that is executed once and was modified after its execution fails the run."
         },
         {
           "value": "warn",
-          "description": "A modified, already executed versioned script is only logged. It is not executed again."
+          "description": "Such a script is only logged. It is not executed again."
         }
       ]
     },
@@ -104,14 +102,6 @@
       "providers": [
         {
           "name": "class-reference"
-        }
-      ]
-    },
-    {
-      "name": "groovybase.locations",
-      "values": [
-        {
-          "value": "classpath*:/groovybase/*.groovy"
         }
       ]
     }

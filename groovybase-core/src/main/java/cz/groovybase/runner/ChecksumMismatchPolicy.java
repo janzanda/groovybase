@@ -1,7 +1,7 @@
 package cz.groovybase.runner;
 
 /**
- * What to do when a versioned script that was already executed successfully has changed since.
+ * What to do when a script that is executed once has changed since it was executed successfully.
  */
 public enum ChecksumMismatchPolicy {
 

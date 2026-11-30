@@ -49,34 +49,34 @@ class FailActionIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     }
 
     private void failingScripts() {
-        eventScript("V1__one.groovy", "one");
-        script("V2__two.groovy", """
+        eventScript("one.groovy", "one");
+        script("two.groovy", """
                 jdbc.update("INSERT INTO EVENTS (MESSAGE) VALUES ('two, must be rolled back')")
                 throw new IllegalStateException('import failed')
                 """);
-        eventScript("V3__three.groovy", "three");
+        eventScript("three.groovy", "three");
     }
 
     private void assertFailedRunWasRecordedAndTheContextIsClosed() {
         MigrationStateHolder state = hooks().exposed("state:default");
         assertThat(state.get().phase()).isEqualTo(MigrationPhase.FAILED);
-        assertThat(state.get().failedScript()).isEqualTo("V2__two.groovy");
+        assertThat(state.get().failedScript()).isEqualTo("two.groovy");
         ConfigurableApplicationContext context = hooks().exposed("context:default");
         assertThat(context.isActive()).isFalse();
         assertThat(queryDatabase("SELECT MESSAGE FROM EVENTS ORDER BY ID")).containsExactly("one");
         assertThat(queryDatabase("SELECT SCRIPT_ID || '=' || STATUS FROM GB_CHANGELOG ORDER BY SCRIPT_ID"))
-                .containsExactly("V:1=SUCCESS", "V:2=FAILED");
+                .containsExactly("P:one.groovy=SUCCESS", "P:two.groovy=FAILED");
         assertThat(queryDatabase("SELECT COALESCE(LOCKED_BY, 'free') FROM GB_LOCK")).containsExactly("free");
     }
 
     private static void assertDescribesTheFailedScript(Throwable thrown, MigrationResult result) {
-        assertThat(thrown).hasMessageContaining("groovybase failed (SCRIPT)").hasMessageContaining("V2__two.groovy")
+        assertThat(thrown).hasMessageContaining("groovybase failed (SCRIPT)").hasMessageContaining("two.groovy")
                 .hasMessageContaining("import failed");
         assertThat(thrown.getCause()).isExactlyInstanceOf(IllegalStateException.class).hasMessage("import failed");
         assertThat(((ExitCodeGenerator) thrown).getExitCode()).isEqualTo(ExitCodes.SCRIPT_FAILED);
         assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
-        assertThat(result.failedScript()).isEqualTo("V2__two.groovy");
-        assertThat(result.executedScripts()).containsExactly("V1__one.groovy");
+        assertThat(result.failedScript()).isEqualTo("two.groovy");
+        assertThat(result.executedScripts()).containsExactly("one.groovy");
     }
 
     @Test
@@ -107,9 +107,9 @@ class FailActionIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void thrownFailureCarriesTheExitCodeOfItsKind() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
         start("groovybase.fail-action=exception").close();
-        eventScript("V1__one.groovy", "one, modified");
+        eventScript("one.groovy", "one, modified");
 
         Throwable thrown = catchThrowable(() -> start("groovybase.fail-action=exception"));
 
@@ -122,7 +122,7 @@ class FailActionIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = { "exception", "error" })
     void successfulRunThrowsNothing(String failAction) {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start("groovybase.fail-action=" + failAction);
 
@@ -136,7 +136,7 @@ class FailActionIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = { "exception", "error" })
     void skippedRunIsNotAFailureAndThrowsNothing(String failAction) throws IOException {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
         int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
             closedPort = socket.getLocalPort();
@@ -175,13 +175,13 @@ class FailActionIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(context.getBean("groovybaseHealthIndicator", HealthIndicator.class).health().getStatus())
                 .isEqualTo(Status.DOWN);
         assertThat(events(context)).containsExactly("one");
-        assertThat(changelogRow(context, "V:2").get("status")).isEqualTo("FAILED");
+        assertThat(changelogRow(context, "P:two.groovy").get("status")).isEqualTo("FAILED");
     }
 
     @ParameterizedTest
     @ValueSource(strings = { "exception", "error" })
     void inTheBackgroundTheFailureEndsTheRunnerThreadAndTakesReadinessAway(String failAction) throws Exception {
-        script("V1__one.groovy", WAIT_THEN_FAIL);
+        script("one.groovy", WAIT_THEN_FAIL);
         AtomicReference<Thread> failedThread = new AtomicReference<>();
         AtomicReference<Throwable> uncaught = new AtomicReference<>();
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();

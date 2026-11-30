@@ -8,7 +8,7 @@ import java.util.UUID;
  * Behaviour of the runner.
  *
  * @param lockTimeout             how long to wait for the lock held by another instance
- * @param checksumMismatch        handling of modified, already executed versioned scripts
+ * @param checksumMismatch        handling of a script that is executed once and was modified afterwards
  * @param transactional           whether scripts run in a transaction unless they say otherwise
  * @param dependencyTimeoutAction what to do when dependencies do not become available
  * @param instanceId              identification of this instance, recorded with every execution

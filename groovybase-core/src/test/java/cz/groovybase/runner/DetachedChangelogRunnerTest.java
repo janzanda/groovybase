@@ -112,7 +112,7 @@ class DetachedChangelogRunnerTest {
     }
 
     private static MigrationScript script(String fileName, String content) {
-        return MigrationScript.of(fileName, "test:" + fileName, content);
+        return MigrationScript.of(fileName, "test:" + fileName, content, false);
     }
 
     private GroovyBaseRunner runner(JdbcTemplate scriptJdbc, TransactionTemplate scriptTx, RunnerSettings settings,
@@ -137,7 +137,7 @@ class DetachedChangelogRunnerTest {
 
     @Test
     void recordIsWrittenAfterTheTransactionOfTheScriptHasCommitted() {
-        MigrationScript script = script("V1__a.groovy", """
+        MigrationScript script = script("a.groovy", """
                 import org.springframework.transaction.support.TransactionSynchronizationManager
                 jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)',
                         'tx=' + TransactionSynchronizationManager.isActualTransactionActive())
@@ -147,16 +147,16 @@ class DetachedChangelogRunnerTest {
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(events()).containsExactly("tx=true");
-        assertThat(this.changelog.calls).containsExactly("recordInNewTransaction V:1 SUCCESS scriptTx=false");
-        assertThat(this.changelog.findAll().get("V:1").status()).isEqualTo(ExecutionStatus.SUCCESS);
+        assertThat(this.changelog.calls).containsExactly("recordInNewTransaction P:a.groovy SUCCESS scriptTx=false");
+        assertThat(this.changelog.findAll().get("P:a.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
         assertThat(applicationDatabaseHasTable("GB_CHANGELOG")).isFalse();
         assertThat(applicationDatabaseHasTable("GB_LOCK")).isFalse();
     }
 
     @Test
     void failingScriptIsRolledBackAndRecordedAsFailed() {
-        MigrationScript v1 = script("V1__a.groovy", "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('one')\")");
-        MigrationScript v2 = script("V2__b.groovy", """
+        MigrationScript v1 = script("a.groovy", "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('one')\")");
+        MigrationScript v2 = script("b.groovy", """
                 jdbc.update("INSERT INTO EVENTS (MESSAGE) VALUES ('two - must be rolled back')")
                 throw new IllegalStateException('role ADMIN is missing')
                 """);
@@ -164,36 +164,36 @@ class DetachedChangelogRunnerTest {
         MigrationResult result = runner(this.jdbc, this.tx, RunnerSettings.defaults(), v1, v2).run();
 
         assertThat(result.isFailed()).isTrue();
-        assertThat(result.failedScript()).isEqualTo("V2__b.groovy");
+        assertThat(result.failedScript()).isEqualTo("b.groovy");
         assertThat(events()).containsExactly("one");
-        assertThat(this.changelog.calls).containsExactly("recordInNewTransaction V:1 SUCCESS scriptTx=false",
-                "recordInNewTransaction V:2 FAILED scriptTx=false");
-        assertThat(this.changelog.findAll().get("V:2").errorMessage())
+        assertThat(this.changelog.calls).containsExactly("recordInNewTransaction P:a.groovy SUCCESS scriptTx=false",
+                "recordInNewTransaction P:b.groovy FAILED scriptTx=false");
+        assertThat(this.changelog.findAll().get("P:b.groovy").errorMessage())
                 .isEqualTo("java.lang.IllegalStateException: role ADMIN is missing");
     }
 
     @Test
     void executedScriptsAreSkippedOnTheNextRunAndFailedOnesAreRetried() {
-        MigrationScript v1 = script("V1__a.groovy", "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('one')\")");
-        MigrationScript broken = script("V2__b.groovy", "throw new IllegalStateException('not yet')");
-        MigrationScript fixed = script("V2__b.groovy", "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('two')\")");
+        MigrationScript v1 = script("a.groovy", "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('one')\")");
+        MigrationScript broken = script("b.groovy", "throw new IllegalStateException('not yet')");
+        MigrationScript fixed = script("b.groovy", "jdbc.update(\"INSERT INTO EVENTS (MESSAGE) VALUES ('two')\")");
 
         runner(this.jdbc, this.tx, RunnerSettings.defaults(), v1, broken).run();
         MigrationResult second = runner(this.jdbc, this.tx, RunnerSettings.defaults(), v1, fixed).run();
         MigrationResult third = runner(this.jdbc, this.tx, RunnerSettings.defaults(), v1, fixed).run();
 
-        assertThat(second.executedScripts()).containsExactly("V2__b.groovy");
+        assertThat(second.executedScripts()).containsExactly("b.groovy");
         assertThat(third.isSuccess()).isTrue();
         assertThat(third.executedScripts()).isEmpty();
         assertThat(events()).containsExactly("one", "two");
-        assertThat(this.changelog.findAll().get("V:2").execCount()).isEqualTo(2);
+        assertThat(this.changelog.findAll().get("P:b.groovy").execCount()).isEqualTo(2);
     }
 
     @Test
     void applicationWithoutDatabaseRunsScriptsWithoutJdbcAndTransactions() {
         List<String> seen = new ArrayList<>();
         this.context.getBeanFactory().registerSingleton("seen", seen);
-        MigrationScript script = script("V1__a.groovy", """
+        MigrationScript script = script("a.groovy", """
                 import org.springframework.transaction.support.TransactionSynchronizationManager
                 ctx.getBean('seen') << ('jdbc=' + binding.hasVariable('jdbc') + ' tx=' + binding.hasVariable('tx')
                         + ' active=' + TransactionSynchronizationManager.isActualTransactionActive())
@@ -205,19 +205,19 @@ class DetachedChangelogRunnerTest {
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(seen).containsExactly("jdbc=false tx=false active=false");
-        assertThat(this.changelog.calls).containsExactly("recordInNewTransaction V:1 SUCCESS scriptTx=false");
+        assertThat(this.changelog.calls).containsExactly("recordInNewTransaction P:a.groovy SUCCESS scriptTx=false");
     }
 
     @Test
     void scriptThatUsesJdbcInAnApplicationWithoutDatabaseFailsWithAMessageThatNamesTheVariable() {
-        MigrationScript script = script("V1__a.groovy", "jdbc.update('DELETE FROM X')");
+        MigrationScript script = script("a.groovy", "jdbc.update('DELETE FROM X')");
         RunnerSettings settings = new RunnerSettings(Duration.ofSeconds(5), ChecksumMismatchPolicy.FAIL, false,
                 DependencyTimeoutAction.FAIL, "test-instance");
 
         MigrationResult result = runner(null, null, settings, script).run();
 
         assertThat(result.isFailed()).isTrue();
-        assertThat(result.message()).contains("V1__a.groovy").contains("jdbc");
-        assertThat(this.changelog.findAll().get("V:1").status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(result.message()).contains("a.groovy").contains("jdbc");
+        assertThat(this.changelog.findAll().get("P:a.groovy").status()).isEqualTo(ExecutionStatus.FAILED);
     }
 }

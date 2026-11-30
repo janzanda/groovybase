@@ -1,4 +1,4 @@
 <groovybase>
-    <include file="V3__three.groovy"/>
-    <include file="../1.0/R__refresh.groovy"/>
+    <include file="three.groovy"/>
+    <include file="../1.0/refresh.groovy" runOnChange="true"/>
 </groovybase>

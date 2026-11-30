@@ -32,7 +32,8 @@ import cz.groovybase.testapp.TestHooks;
 /**
  * Starts {@link TestApplication} the way it is started in production ({@code SpringApplication.run}
  * with command line arguments) against a fresh database, with scripts taken from a per-test
- * directory so that a test can add, change and fix scripts between starts.
+ * directory so that a test can add, change and fix scripts between starts. Every start writes a
+ * master file that lists the scripts of the test in the order in which the test created them.
  */
 abstract class AbstractGroovyBaseIntegrationTest {
 
@@ -44,6 +45,9 @@ abstract class AbstractGroovyBaseIntegrationTest {
     private Map<String, String> database;
 
     private final List<ConfigurableApplicationContext> contexts = Collections.synchronizedList(new ArrayList<>());
+
+    /** The scripts of the test in the order of the master file, each with its runOnChange. */
+    private final Map<String, Boolean> listed = new LinkedHashMap<>();
 
     /** Data source properties ({@code spring.datasource.*}) of a fresh, empty database. */
     protected abstract Map<String, String> newDatabase();
@@ -82,27 +86,81 @@ abstract class AbstractGroovyBaseIntegrationTest {
         return TestHooks.forId(this.testId);
     }
 
+    /** Writes a script that is executed once; a new one goes to the end of the master file. */
     protected void script(String fileName, String content) {
-        try {
-            Files.writeString(this.scriptDir.resolve(fileName), content);
-        }
-        catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
+        write(fileName, content);
+        this.listed.putIfAbsent(fileName, false);
+    }
+
+    /** Writes a script that the master file lists with {@code runOnChange="true"}. */
+    protected void repeatableScript(String fileName, String content) {
+        write(fileName, content);
+        this.listed.put(fileName, true);
     }
 
     /** A script that appends one row to the EVENTS table. */
     protected void eventScript(String fileName, String message) {
-        script(fileName, "jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', '" + message + "')\n");
+        script(fileName, eventScriptContent(message));
     }
 
-    protected void deleteScript(String fileName) {
+    protected void repeatableEventScript(String fileName, String message) {
+        repeatableScript(fileName, eventScriptContent(message));
+    }
+
+    /** A new script that the master file lists right before a script that is already there. */
+    protected void eventScriptBefore(String next, String fileName, String message) {
+        write(fileName, eventScriptContent(message));
+        Map<String, Boolean> before = new LinkedHashMap<>(this.listed);
+        this.listed.clear();
+        before.forEach((name, runOnChange) -> {
+            if (name.equals(next)) {
+                this.listed.put(fileName, false);
+            }
+            this.listed.put(name, runOnChange);
+        });
+        if (!this.listed.containsKey(fileName)) {
+            throw new IllegalArgumentException("No script " + next + " to list " + fileName + " before");
+        }
+    }
+
+    private static String eventScriptContent(String message) {
+        return "jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', '" + message + "')\n";
+    }
+
+    private void write(String fileName, String content) {
         try {
-            Files.delete(this.scriptDir.resolve(fileName));
+            Path file = this.scriptDir.resolve(fileName);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, content);
         }
         catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }
+    }
+
+    /** Deletes a script and takes it off the master file. */
+    protected void deleteScript(String fileName) {
+        try {
+            Files.delete(this.scriptDir.resolve(fileName));
+            this.listed.remove(fileName);
+        }
+        catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+    }
+
+    /** Location of the master file of the test directory, as {@code groovybase.master-file} takes it. */
+    protected String masterFile() {
+        return this.scriptDir.toUri() + "master.xml";
+    }
+
+    /** Writes the master file that lists the scripts of the test and returns its location. */
+    protected String writtenMasterFile() {
+        StringBuilder xml = new StringBuilder("<groovybase>\n");
+        this.listed.forEach((name, runOnChange) -> xml.append("    <include file=\"").append(name).append('"')
+                .append(runOnChange ? " runOnChange=\"true\"" : "").append("/>\n"));
+        write("master.xml", xml.append("</groovybase>\n").toString());
+        return masterFile();
     }
 
     /** Starts the application with scripts from the per-test directory. */
@@ -130,7 +188,7 @@ abstract class AbstractGroovyBaseIntegrationTest {
         all.put("test.id", this.testId);
         all.putAll(this.database);
         if (scriptsFromTestDirectory) {
-            all.put("groovybase.locations", this.scriptDir.toUri() + "*.groovy");
+            all.put("groovybase.master-file", writtenMasterFile());
         }
         for (String property : properties) {
             int separator = property.indexOf('=');

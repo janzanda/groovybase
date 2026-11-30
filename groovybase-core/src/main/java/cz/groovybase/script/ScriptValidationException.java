@@ -3,7 +3,8 @@ package cz.groovybase.script;
 import cz.groovybase.GroovyBaseException;
 
 /**
- * The set of scripts is invalid: bad file name, duplicate version, unknown directive, unreadable resource.
+ * The set of scripts is invalid: a broken master file, a missing or duplicate script, an unknown directive,
+ * an unreadable resource.
  * Raised while the scripts are being loaded, i.e. at application startup.
  */
 public class ScriptValidationException extends GroovyBaseException {

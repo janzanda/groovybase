@@ -82,7 +82,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void applicationRefusesTrafficWhileScriptsRunAndAcceptsItAfterwards() {
-        script("V1__one.groovy", RECORD_READINESS);
+        script("one.groovy", RECORD_READINESS);
 
         ConfigurableApplicationContext context = start();
 
@@ -96,18 +96,18 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void withoutBlockingTheApplicationIsReadyWhileScriptsRunInTheBackground() throws Exception {
-        script("V1__one.groovy", WAIT_FOR_TEST);
+        script("one.groovy", WAIT_FOR_TEST);
 
         ConfigurableApplicationContext context = start("groovybase.block-readiness=false");
 
         // SpringApplication.run has returned although the script has not finished
         hooks().await("script-running");
         assertThat(state(context).phase()).isEqualTo(MigrationPhase.RUNNING);
-        assertThat(state(context).currentScript()).isEqualTo("V1__one.groovy");
+        assertThat(state(context).currentScript()).isEqualTo("one.groovy");
         assertThat(readiness(context)).isEqualTo(ReadinessState.ACCEPTING_TRAFFIC);
         assertThat(health(context).getStatus()).isEqualTo(Status.UP);
         assertThat(health(context).getDetails()).containsEntry("state", "running")
-                .containsEntry("currentScript", "V1__one.groovy");
+                .containsEntry("currentScript", "one.groovy");
         assertThat(events(context)).isEmpty();
 
         hooks().signal("proceed");
@@ -121,7 +121,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void failureWithStayUnreadyKeepsTheApplicationRunningButNotReady() {
-        script("V1__one.groovy", "throw new IllegalStateException('import failed')");
+        script("one.groovy", "throw new IllegalStateException('import failed')");
 
         ConfigurableApplicationContext context = start("groovybase.fail-action=stay-unready");
 
@@ -132,13 +132,13 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         Health health = health(context);
         assertThat(health.getStatus()).isEqualTo(Status.DOWN);
         assertThat(health.getDetails()).containsEntry("state", "failed").containsEntry("failure", "SCRIPT")
-                .containsEntry("failedScript", "V1__one.groovy");
+                .containsEntry("failedScript", "one.groovy");
         assertThat(String.valueOf(health.getDetails().get("message"))).contains("import failed");
     }
 
     @Test
     void failureInTheBackgroundWithStayUnreadyTakesReadinessAway() throws Exception {
-        script("V1__one.groovy", WAIT_FOR_TEST);
+        script("one.groovy", WAIT_FOR_TEST);
 
         ConfigurableApplicationContext context = start("groovybase.block-readiness=false",
                 "groovybase.fail-action=stay-unready", "test.fail=true");
@@ -161,7 +161,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void failureWithExitAsksForShutdownWithTheExitCode() {
-        script("V1__one.groovy", "throw new IllegalStateException('import failed')");
+        script("one.groovy", "throw new IllegalStateException('import failed')");
 
         ConfigurableApplicationContext context = start("groovybase.fail-action=exit");
 
@@ -170,7 +170,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void customTriggerEventStartsTheScriptsAndReadinessWaitsForIt() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start(
                 "groovybase.trigger-event=cz.groovybase.testapp.DataLoadedEvent");
@@ -197,7 +197,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void triggerEventDoesNotHaveToBeAnApplicationEvent() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
         ConfigurableApplicationContext context = start(
                 "groovybase.trigger-event=cz.groovybase.testapp.PlainTriggerEvent", "groovybase.block-readiness=false");
         assertThat(state(context).phase()).isEqualTo(MigrationPhase.PENDING);
@@ -219,7 +219,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void healthIndicatorCanBeSwitchedOff() {
-        eventScript("V1__one.groovy", "one");
+        eventScript("one.groovy", "one");
 
         ConfigurableApplicationContext context = start("management.health.groovybase.enabled=false");
 
@@ -233,7 +233,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
      */
     @Test
     void readinessProbeOverHttpFollowsTheScripts() throws Exception {
-        script("V1__one.groovy", WAIT_FOR_TEST);
+        script("one.groovy", WAIT_FOR_TEST);
         int port = freePort();
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -251,7 +251,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
             assertThat(livenessWhileRunning.statusCode()).isEqualTo(200);
             assertThat(healthWhileRunning.statusCode()).isEqualTo(503);
             assertThat(healthWhileRunning.body()).contains("\"groovybase\"").contains("\"state\":\"running\"")
-                    .contains("\"currentScript\":\"V1__one.groovy\"");
+                    .contains("\"currentScript\":\"one.groovy\"");
 
             hooks().signal("proceed");
             ConfigurableApplicationContext context = starting.get();
@@ -272,7 +272,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @Test
     void readinessProbeOverHttpStaysDownAfterAFailureWithStayUnready() throws Exception {
-        script("V1__one.groovy", "throw new IllegalStateException('import failed')");
+        script("one.groovy", "throw new IllegalStateException('import failed')");
         int port = freePort();
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -284,7 +284,7 @@ class ReadinessIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         assertThat(get(client, port, "/actuator/health/liveness").statusCode()).isEqualTo(200);
         HttpResponse<String> health = get(client, port, "/actuator/health");
         assertThat(health.statusCode()).isEqualTo(503);
-        assertThat(health.body()).contains("\"state\":\"failed\"").contains("\"failedScript\":\"V1__one.groovy\"");
+        assertThat(health.body()).contains("\"state\":\"failed\"").contains("\"failedScript\":\"one.groovy\"");
     }
 
     private static HttpResponse<String> get(HttpClient client, int port, String path)

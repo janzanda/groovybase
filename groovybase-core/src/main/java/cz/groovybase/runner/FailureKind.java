@@ -8,7 +8,7 @@ public enum FailureKind {
     /** A script threw an exception. */
     SCRIPT,
 
-    /** An already executed versioned script was modified. */
+    /** A script that is executed once was modified after it had been executed. */
     VALIDATION,
 
     /** Dependencies did not become available in time. */
