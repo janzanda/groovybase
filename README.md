@@ -680,8 +680,10 @@ next start, and it may already have done part of its work:
 - A script that runs without a transaction keeps everything it did before the failure.
 - A script without a transaction may even be recorded as failed although it completed, if writing
   the record itself failed (for example the database went away at that moment).
-- In a cluster, a script can in the worst case be started by a second instance if the first one
-  stopped renewing the lock for longer than `groovybase.lock-ttl` (see
+- In a cluster, a script can in the worst case be started by a second instance while the first one
+  is still running it, if the first one could not renew the lock for longer than
+  `groovybase.lock-ttl`. The first instance then rolls its transaction back instead of committing,
+  but what the script did outside the transaction stays, and the second instance does it again (see
   [Running in a cluster](#running-in-a-cluster)).
 
 In practice:
@@ -813,8 +815,17 @@ is a single row in the lock table (`GB_LOCK`):
 - The lock is released when the run ends, successfully or not.
 - If an instance dies while holding the lock, the lock expires after `lock-ttl` and another instance
   takes it over. Expiration uses the clock of the database, not the clocks of the instances.
-- Before every script the holder checks that the lock is still its own. If the lock was lost, the
-  remaining scripts are not started. A script that is already running cannot be interrupted.
+- The holder checks that the lock is still its own twice per script: before it starts the script, and
+  again when the script has finished, before anything is committed. If the lock was lost meanwhile
+  (its renewals failed for the whole `lock-ttl`, so another instance may have taken it over), the
+  transaction of the script is rolled back, the script is not recorded, no further script is started
+  and the run fails ([exit code](#exit-codes) 5).
+- A running script is not interrupted, and only its transaction can be taken back. A script that runs
+  [without a transaction](#running-a-script-without-a-transaction) keeps what it did and is recorded
+  as executed; the run fails all the same.
+- The second check is made just before the commit, it is not part of it. A lock that expires between
+  the two is not noticed, which is one more reason to
+  [write idempotent scripts](#writing-idempotent-scripts).
 
 Nothing depends on Kubernetes; the same mechanism works for a single Docker container.
 

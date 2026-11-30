@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -21,6 +23,7 @@ import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import cz.groovybase.changelog.ChangelogEntry;
@@ -607,8 +610,8 @@ class GroovyBaseRunnerTest {
 
             @Override
             public boolean isValid() {
-                // valid for the first script only
-                return validChecks.incrementAndGet() == 1;
+                // valid for the first script only: when it is started and when it is about to commit
+                return validChecks.incrementAndGet() <= 2;
             }
 
             @Override
@@ -626,6 +629,141 @@ class GroovyBaseRunnerTest {
         assertThat(events()).containsExactly("one");
         assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy");
         assertThat(closed).hasValue(1);
+    }
+
+    /** Writes an event and then loses the lock, as if another instance had taken it over meanwhile. */
+    private static final String LOSES_THE_LOCK = """
+            jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', 'one')
+            ctx.getBean('lockSwitch').set(false)
+            """;
+
+    /** A lock that is held until a script turns the bean {@code lockSwitch} off. */
+    private MigrationLock lockWithASwitch(AtomicInteger closed) {
+        AtomicBoolean held = new AtomicBoolean(true);
+        this.context.getBeanFactory().registerSingleton("lockSwitch", held);
+        return timeout -> new LockHandle() {
+
+            @Override
+            public boolean isValid() {
+                return held.get();
+            }
+
+            @Override
+            public void close() {
+                closed.incrementAndGet();
+            }
+        };
+    }
+
+    @Test
+    void scriptThatLosesTheLockWhileItRunsIsRolledBackAndNotRecorded() {
+        AtomicInteger closed = new AtomicInteger();
+
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES, lockWithASwitch(closed),
+                script("a.groovy", LOSES_THE_LOCK), event("b.groovy", "two")).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.message()).contains("a.groovy");
+        assertThat(result.executedScripts()).isEmpty();
+        assertThat(events()).isEmpty();
+        assertThat(this.changelog.findAll()).isEmpty();
+        assertThat(closed).hasValue(1);
+    }
+
+    @Test
+    void runWhoseLastScriptLosesTheLockIsNotASuccess() {
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES,
+                lockWithASwitch(new AtomicInteger()), event("a.groovy", "zero"), script("b.groovy", LOSES_THE_LOCK))
+                .run();
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.executedScripts()).containsExactly("a.groovy");
+        assertThat(events()).containsExactly("zero");
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy");
+    }
+
+    @Test
+    void scriptIsRolledBackWhenItLosesTheLockAndTheChangelogIsStoredElsewhere() {
+        this.changelog = new JdbcChangelogRepository(this.dataSource, CHANGELOG, false);
+
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES,
+                lockWithASwitch(new AtomicInteger()), script("a.groovy", LOSES_THE_LOCK)).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.executedScripts()).isEmpty();
+        assertThat(events()).isEmpty();
+        assertThat(this.changelog.findAll()).isEmpty();
+    }
+
+    @Test
+    void scriptWithoutATransactionThatLosesTheLockKeepsItsWorkAndFailsTheRun() {
+        AtomicInteger closed = new AtomicInteger();
+
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES, lockWithASwitch(closed),
+                script("a.groovy", "// groovybase: transactional=false\n" + LOSES_THE_LOCK)).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.message()).contains("a.groovy");
+        assertThat(result.executedScripts()).containsExactly("a.groovy");
+        assertThat(events()).containsExactly("one");
+        assertThat(this.changelog.findAll().get("P:a.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
+        assertThat(closed).hasValue(1);
+    }
+
+    @Test
+    void scriptOfAnApplicationWithoutTransactionsThatLosesTheLockKeepsItsWorkAndFailsTheRun() {
+        // what the starter sets up for an application that has no transaction manager
+        this.changelog = new JdbcChangelogRepository(this.dataSource, CHANGELOG, false);
+        GroovyBaseRunner runner = new GroovyBaseRunner(ScriptCatalog.of(List.of(script("a.groovy", LOSES_THE_LOCK))),
+                this.changelog, lockWithASwitch(new AtomicInteger()), NO_DEPENDENCIES,
+                List.of(new GroovyScriptExecutor()), new DefaultScriptBindingsFactory(this.context, this.jdbc, this.tx),
+                TransactionOperations.withoutTransaction(), RunnerSettings.defaults(), this.stateHolder);
+
+        MigrationResult result = runner.run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.executedScripts()).containsExactly("a.groovy");
+        assertThat(events()).containsExactly("one");
+        assertThat(this.changelog.findAll().get("P:a.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
+    }
+
+    @Test
+    void scriptDoesNotCommitOnceAnotherInstanceHasTakenOverItsLock() {
+        JdbcMigrationLock neverRenewed = new JdbcMigrationLock(this.dataSource, LOCK, "instance-a",
+                Duration.ofMillis(300), Duration.ofMillis(50), Duration.ofMillis(20)) {
+
+            @Override
+            protected boolean renew() {
+                throw new IllegalStateException("the lock table cannot be reached");
+            }
+        };
+        AtomicReference<LockHandle> takenOver = new AtomicReference<>();
+        // called by the script: returns once another instance, on a thread of its own, holds the lock
+        Runnable takeover = () -> takenOver.set(CompletableFuture
+                .supplyAsync(() -> jdbcLock("instance-b").acquire(Duration.ofSeconds(20))).join());
+        this.context.getBeanFactory().registerSingleton("takeover", takeover);
+        try {
+            MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES, neverRenewed,
+                    script("a.groovy", """
+                            jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', 'one')
+                            ctx.getBean('takeover').run()
+                            """)).run();
+
+            assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+            assertThat(result.executedScripts()).isEmpty();
+            assertThat(events()).isEmpty();
+            assertThat(this.changelog.findAll()).isEmpty();
+            // the lock of the other instance is left alone when this run ends
+            assertThat(takenOver.get().isValid()).isTrue();
+            assertThat(this.jdbc.queryForObject("SELECT LOCKED_BY FROM " + LOCK + " WHERE ID = 1", String.class))
+                    .isEqualTo("instance-b");
+        }
+        finally {
+            if (takenOver.get() != null) {
+                takenOver.get().close();
+            }
+        }
     }
 
     @Test

@@ -7,7 +7,8 @@ public interface LockHandle extends AutoCloseable {
 
     /**
      * {@code false} once the lock is no longer known to be ours: it was released, another instance took
-     * it over, or it could not be renewed in time. The runner checks this before every script.
+     * it over, or it could not be renewed in time. The runner checks this before every script and again
+     * when the script has finished, before its transaction is committed.
      */
     boolean isValid();
 

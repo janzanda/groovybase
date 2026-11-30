@@ -179,7 +179,13 @@ public class GroovyBaseRunner {
                 }
                 phase(MigrationPhase.RUNNING, startedAt, planned, executed.size(), script.fileName());
                 try {
-                    execute(item);
+                    execute(item, handle);
+                }
+                catch (LockLostDuringScript lost) {
+                    if (lost.recorded) {
+                        executed.add(script.fileName());
+                    }
+                    return Draft.failed(FailureKind.LOCK_LOST, null, lost.getMessage(), null);
                 }
                 catch (ScriptFailure failure) {
                     return Draft.failed(FailureKind.SCRIPT, script.fileName(),
@@ -196,10 +202,12 @@ public class GroovyBaseRunner {
         }
     }
 
-    private void execute(PlannedScript item) {
+    private void execute(PlannedScript item, LockHandle lock) {
         MigrationScript script = item.script();
         boolean transactional = script.transactional() != null ? script.transactional()
                 : this.settings.transactional();
+        // Whether there is a transaction to roll back; an application without a transaction manager has none.
+        boolean undoable = transactional && this.scriptTransactions != TransactionOperations.withoutTransaction();
         ScriptExecutor executor = executorFor(script);
         Map<String, Object> bindings = this.bindingsFactory.create(script);
         Instant startedAt = Instant.now();
@@ -210,6 +218,9 @@ public class GroovyBaseRunner {
                 // The record is written by the script's own transaction: both commit or neither does.
                 this.scriptTransactions.executeWithoutResult(status -> {
                     invoke(executor, script, bindings);
+                    if (undoable) {
+                        requireLock(lock, script);
+                    }
                     this.changelog.record(ChangelogEntry.success(script, startedAt, elapsedMillis(started),
                             this.settings.instanceId()));
                 });
@@ -217,7 +228,12 @@ public class GroovyBaseRunner {
             else {
                 if (transactional) {
                     // The changelog is stored elsewhere: record the script once its transaction has committed.
-                    this.scriptTransactions.executeWithoutResult(status -> invoke(executor, script, bindings));
+                    this.scriptTransactions.executeWithoutResult(status -> {
+                        invoke(executor, script, bindings);
+                        if (undoable) {
+                            requireLock(lock, script);
+                        }
+                    });
                 }
                 else {
                     invoke(executor, script, bindings);
@@ -226,6 +242,10 @@ public class GroovyBaseRunner {
                         elapsedMillis(started), this.settings.instanceId()));
             }
             log.info("Executed {} in {} ms", script.fileName(), elapsedMillis(started));
+        }
+        catch (LockLostDuringScript lost) {
+            // Not a failure of the script, and without the lock the changelog is not this instance's to write.
+            throw lost;
         }
         catch (Throwable ex) {
             Throwable cause = ex instanceof ScriptExecutionException && ex.getCause() != null ? ex.getCause() : ex;
@@ -240,6 +260,23 @@ public class GroovyBaseRunner {
                 recordWithShortMessage(failure, refused);
             }
             throw new ScriptFailure(cause);
+        }
+        if (!undoable && !lock.isValid()) {
+            throw new LockLostDuringScript("The lock was lost while " + script.fileName() + " was running. It ran"
+                    + " without a transaction, so what it did was kept and it is recorded as executed; the remaining"
+                    + " scripts were not executed", true);
+        }
+    }
+
+    /**
+     * Called by a script's transaction when the script has finished, before anything is committed: once
+     * the lock is lost, another instance may be running the same script.
+     */
+    private static void requireLock(LockHandle lock, MigrationScript script) {
+        if (!lock.isValid()) {
+            throw new LockLostDuringScript("The lock was lost while " + script.fileName() + " was running. Its"
+                    + " transaction was rolled back and it is not recorded as executed; the remaining scripts were"
+                    + " not executed", false);
         }
     }
 
@@ -341,6 +378,20 @@ public class GroovyBaseRunner {
 
         static Draft failed(FailureKind kind, String failedScript, String message, Throwable error) {
             return new Draft(Outcome.FAILED, kind, failedScript, message, error);
+        }
+    }
+
+    /** The lock was lost while a script was running. It is not a failure of the script. */
+    private static final class LockLostDuringScript extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        /** Whether the script ran without a transaction, so that its work was kept and recorded. */
+        private final boolean recorded;
+
+        LockLostDuringScript(String message, boolean recorded) {
+            super(message);
+            this.recorded = recorded;
         }
     }
 
