@@ -15,12 +15,14 @@ during a database migration.
 - [What gets executed](#what-gets-executed)
 - [Writing idempotent scripts](#writing-idempotent-scripts)
 - [Transactions](#transactions)
+  - [Running a script without a transaction](#running-a-script-without-a-transaction)
 - [Running in a cluster](#running-in-a-cluster)
 - [Where the changelog is kept](#where-the-changelog-is-kept)
 - [Waiting for dependencies](#waiting-for-dependencies)
 - [Readiness and health](#readiness-and-health)
 - [Modes: auto, run-once, off](#modes-auto-run-once-off)
 - [Configuration reference](#configuration-reference)
+  - [Where the properties go](#where-the-properties-go)
 - [Security](#security)
 - [Testing your application](#testing-your-application)
 - [Extending](#extending)
@@ -706,21 +708,6 @@ That holds when the changelog is in the application's database (store `jdbc`, th
 `mongodb` and `local` stores the record cannot be part of the transaction and is written right after
 it has committed, see [Where the changelog is kept](#where-the-changelog-is-kept).
 
-A script that calls external services, or that wants to commit in batches, should run without a
-transaction. Either switch it off globally (`groovybase.transactional=false`) or per script, with a
-directive in the header of the script:
-
-```groovy
-// groovybase: transactional=false
-
-customers.each { batch ->
-    tx.executeWithoutResult { importer.importBatch(batch) }   // one transaction per batch
-}
-```
-
-The directive must be placed before the first line of code. `// groovybase: transactional=true` does
-the opposite when the global default is `false`. An unknown directive is an error at startup.
-
 Notes:
 
 - The transaction manager must manage the data source that holds the changelog table. With a single
@@ -731,6 +718,83 @@ Notes:
   transaction.
 - groovybase needs two connections from the pool at the same time: one for the running script and
   one for the lock heartbeat.
+
+### Running a script without a transaction
+
+A script that calls external services, or that wants to commit in batches, should run without a
+transaction. There are two switches, and they are set in two different places:
+
+| | For all scripts | For one script |
+|---|---|---|
+| **What** | the property `groovybase.transactional` | the directive `// groovybase: transactional=…` |
+| **Where** | in the configuration of the application, see [Where the properties go](#where-the-properties-go) | in the script file itself, at its top |
+| **Values** | `true` (the default) or `false` | `true` or `false` |
+
+The directive wins. A script that has one runs the way the directive says, whatever the property is;
+a script without a directive follows the property.
+
+**For all scripts**, in `application.properties` (or the same key in `application.yml`):
+
+```properties
+groovybase.transactional=false
+```
+
+**For one script**, at the top of the script file:
+
+```groovy
+// groovybase: transactional=false
+
+customers.each { batch ->
+    tx.executeWithoutResult { importer.importBatch(batch) }   // one transaction per batch
+}
+```
+
+**The `//` is part of the directive: keep it.** The line is written as a Groovy comment on purpose.
+Groovy skips it, and groovybase reads it from the text of the file. It is not a setting that
+somebody commented out, and removing the `//` does not switch anything on:
+
+| Written as | What happens |
+|---|---|
+| `// groovybase: transactional=false` | Read. The script runs without a transaction. |
+| `//groovybase:transactional=FALSE` | Read as well: spaces and upper or lower case do not matter. |
+| `groovybase: transactional=false` | **Not read.** Without the `//` this is valid Groovy (a label and an assignment), so the script runs without any error and follows the property, as if the line were not there. |
+| `/* groovybase: transactional=false */` | **Not read.** Only `//` comments are looked at. |
+| `// groovybase: transactional=false because of batches` | Error at startup: nothing may follow the value. |
+| `// groovybase: transactional=maybe` | Error at startup: the value must be `true` or `false`. |
+| `// groovybase: timeout=5` | Error at startup: `transactional` is the only directive there is. |
+
+**The directive goes before the first line of code.** Only blank lines and other `//` comments may
+stand above it. A directive further down is not read and nothing reports it. That includes a
+directive below an `import`, and one below a `/* … */` comment such as a licence header. In this
+script the directive is **not** read, because a block comment stands above it:
+
+```groovy
+/*
+ * Copyright 2026 Example Ltd.
+ */
+// groovybase: transactional=false
+
+importer.importAll()
+```
+
+Put the directive first and the block comment below it.
+
+**To see what was applied**, look at the line groovybase logs when it starts a script. A script that
+runs without a transaction says so:
+
+```
+Executing V003__import-customers.groovy (new, no transaction)
+Executing V004__add-roles.groovy (new)
+```
+
+Two more things:
+
+- `// groovybase: transactional=true` does the opposite: with `groovybase.transactional=false` that
+  one script still runs in a transaction.
+- The directive is part of the content of the script. Adding or changing it in a versioned script
+  that has already been executed is a change of that script and is treated as one, see
+  [What gets executed](#what-gets-executed). The property is not part of any script and can be
+  changed between two starts freely.
 
 ## Running in a cluster
 
@@ -923,36 +987,139 @@ written separately.
 
 ## Waiting for dependencies
 
-Scripts often need other systems. Before taking the lock, groovybase waits until all configured
-dependencies are available:
+Scripts often need other systems: a script that calls the identity service fails while that service
+is still starting. groovybase can wait for such systems before it runs anything.
+
+### Where the dependencies are configured
+
+The list of dependencies is part of the configuration of your application. There is no separate
+file for it: it is the property `groovybase.dependencies`, next to the other `groovybase.*`
+properties, and it goes wherever the application keeps its Spring Boot configuration (see
+[Where the properties go](#where-the-properties-go)). The example below is a fragment of
+`src/main/resources/application.yml`:
 
 ```yaml
 groovybase:
-  dependencies-timeout: 5m          # total time to wait for all of them
+  dependencies-timeout: 5m          # for all dependencies together
   dependencies-on-timeout: fail     # or: skip
   dependencies:
-    - type: http
+    - type: http                    # first dependency: an HTTP endpoint
       name: identity-service
       url: http://identity:8080/actuator/health/readiness
-      expected-status: 200          # default
-      timeout: 5s                   # of one attempt, default
+      expected-status: 200
+      timeout: 5s                   # of one attempt
       retry:
-        initial-interval: 1s        # default
-        multiplier: 2.0             # default
-        max-interval: 30s           # default
-    - type: tcp
+        initial-interval: 1s
+        multiplier: 2.0
+        max-interval: 30s
+    - type: tcp                     # second dependency: a TCP port
       host: rabbitmq
       port: 5672
 ```
 
-- `http` sends a `GET` and compares the status code. Redirects are not followed.
-- `tcp` checks that the port accepts a connection.
-- Each dependency is retried with its own exponential backoff. A dependency that was available once
-  is not checked again.
-- `dependencies-on-timeout: fail` (default) fails the run. `skip` executes **no script in this
-  start**; the application starts normally and the scripts are tried again on the next start.
+Only `type` and the address (`url`, or `host` and `port`) have to be given. `name` is optional, and
+the remaining keys of the example are written out with their default values, so they can be left
+out, as the second entry shows.
 
-Your own checks are beans:
+The same list in `application.properties`:
+
+```properties
+groovybase.dependencies-timeout=5m
+groovybase.dependencies-on-timeout=fail
+groovybase.dependencies[0].type=http
+groovybase.dependencies[0].name=identity-service
+groovybase.dependencies[0].url=http://identity:8080/actuator/health/readiness
+groovybase.dependencies[1].type=tcp
+groovybase.dependencies[1].host=rabbitmq
+groovybase.dependencies[1].port=5672
+```
+
+and as environment variables, for example of a container:
+
+```
+GROOVYBASE_DEPENDENCIES_TIMEOUT=5m
+GROOVYBASE_DEPENDENCIES_0_TYPE=tcp
+GROOVYBASE_DEPENDENCIES_0_HOST=rabbitmq
+GROOVYBASE_DEPENDENCIES_0_PORT=5672
+```
+
+### What the keys mean
+
+For the wait as a whole:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dependencies` | empty | The systems to wait for, one entry each. With an empty list and no [check of your own](#your-own-checks), groovybase waits for nothing. |
+| `dependencies-timeout` | `5m` | How long groovybase waits for **all** entries together, counted from the first check. |
+| `dependencies-on-timeout` | `fail` | What happens when that time is over and an entry is still not available: `fail` or `skip`, see [below](#what-happens-at-startup). |
+
+For one entry of the list:
+
+| Key | For type | Default | Meaning |
+|---|---|---|---|
+| `type` | | *(required)* | `http` or `tcp`: how the entry is checked. |
+| `name` | both | the URL, or `host:port` | A label for the log messages. It has no other effect. |
+| `url` | `http` | *(required)* | An absolute `http://` or `https://` address. groovybase sends a `GET` to it. |
+| `expected-status` | `http` | `200` | The entry is available when the response has exactly this status. The body is not read and redirects are not followed, so a `302` is not a `200`. |
+| `host`, `port` | `tcp` | *(required)* | The entry is available when a TCP connection to this address can be opened. Nothing is sent. |
+| `timeout` | both | `5s` | Time limit of **one** attempt. An attempt that takes longer counts as failed. |
+| `retry.initial-interval` | both | `1s` | Pause after the first failed attempt. |
+| `retry.multiplier` | both | `2.0` | Every further pause is the previous one multiplied by this. |
+| `retry.max-interval` | both | `30s` | No pause is longer than this. |
+
+With the default `retry` values an entry is tried again after 1 s, 2 s, 4 s, 8 s and 16 s, and from
+then on every 30 s.
+
+### What happens at startup
+
+1. The application starts as usual. When it has started, and before groovybase takes the lock,
+   every entry is checked.
+2. An entry that is not available is tried again after its `retry` pause. An entry that was
+   available once is not checked again. The checks run one after the other, so an entry that does
+   not answer holds the others back for up to its `timeout`.
+3. As soon as every entry has been available, groovybase goes on: it takes the lock and runs the
+   scripts.
+4. If `dependencies-timeout` passes first, `dependencies-on-timeout` decides:
+
+   | Value | Effect |
+   |---|---|
+   | `fail` (default) | The run fails, as it does when a script fails. In mode `auto`, `groovybase.fail-action` decides what happens to the application, and by default it exits with code 3. In mode `run-once` the JVM exits with code 3. |
+   | `skip` | **No script is executed in this start.** The application goes on and becomes ready, and the scripts are tried again on the next start. |
+
+While groovybase waits, the application is not ready (with the default `block-readiness=true`), and
+the [health indicator](#readiness-and-health) reports `state: running` with
+`phase: WAITING_FOR_DEPENDENCIES`.
+
+The log shows the wait. Here the identity service came up a few seconds after the application:
+
+```
+Waiting for 2 dependencies (timeout PT5M): [identity-service, rabbitmq:5672]
+Dependency 'identity-service' is not available yet (java.net.ConnectException), retrying
+Dependency 'rabbitmq:5672' is available (rabbitmq:5672 accepts connections)
+Dependency 'identity-service' is available (HTTP 200 from http://identity:8080/actuator/health/readiness)
+All dependencies are available after 7169 ms
+```
+
+and this is a timeout with `skip`:
+
+```
+groovybase executed nothing: Dependencies not available within PT5M: 'identity-service' (java.net.ConnectException). The scripts will be tried again on the next start.
+```
+
+Things to know:
+
+- The wait takes place on **every** start, also when every script has been executed already: what
+  is left to do is known only once the lock is held. With the default `fail` and the default
+  `fail-action`, an application whose dependency is down therefore exits with code 3 even if it has
+  no new script. Only an application without any script waits for nothing.
+- Dependencies are checked before the run and not afterwards. groovybase does not watch them while
+  the scripts run.
+- `http` sends a plain `GET`; it cannot send credentials or other headers. For anything else, such
+  as an endpoint that needs authentication or a query to a database, write a check of your own.
+
+### Your own checks
+
+A check of your own is a bean:
 
 ```java
 @Bean
@@ -967,6 +1134,8 @@ DependencyCheck warehouseIsReady(WarehouseClient client) {
 ```
 
 A check performs one attempt and must return in bounded time; an exception counts as "not available".
+Such beans are checked together with the entries of the configuration, within the same
+`dependencies-timeout`, and are retried with the default pauses unless they override `retryPolicy()`.
 
 ## Readiness and health
 
@@ -1126,30 +1295,84 @@ A single container in mode `auto` works as well; there the lock is simply never 
 
 ## Configuration reference
 
-All properties have the prefix `groovybase`. They are validated at startup and described in the
-configuration metadata, so IDEs offer completion.
+### Where the properties go
 
-| Property | Default | Description |
-|---|---|---|
-| `enabled` | `true` | Master switch. |
-| `mode` | `auto` | `auto`, `run-once` or `off`. |
-| `locations` | `classpath*:/groovybase/*.groovy` | Resource patterns the scripts are loaded from. |
-| `master-file` | *(empty)* | XML file that lists the scripts in the order of execution, for example `classpath:/groovybase/master.xml`. When set, `locations` is not used. See [Master file](#master-file). |
-| `external-dir` | *(empty)* | Directory with additional `*.groovy` scripts. Disabled when empty. See [Security](#security). |
-| `store` | `auto` | Where the changelog and the lock are kept: `auto`, `jdbc`, `mongodb` or `local`. See [Where the changelog is kept](#where-the-changelog-is-kept). |
-| `local-dir` | `.groovybase` | Directory of the local H2 or SQLite database (store `local`). Must survive restarts. |
-| `table` | `GB_CHANGELOG` | Changelog table, in MongoDB the collection. A plain identifier, optionally `SCHEMA.TABLE`. |
-| `lock-table` | `GB_LOCK` | Lock table, in MongoDB the collection. |
-| `lock-timeout` | `5m` | How long to wait for the lock held by another instance. |
-| `lock-ttl` | `60s` | After this time without renewal a lock may be taken over. At least 3 s. |
-| `checksum-mismatch` | `fail` | `fail` or `warn` when an executed versioned script was modified. |
-| `transactional` | `true` | Whether scripts run in a transaction unless they say otherwise. |
-| `block-readiness` | `true` | Refuse traffic until the scripts have finished. |
-| `fail-action` | `exit` | `exit`, `stay-unready`, `exception` or `error` when a run fails in mode `auto`. |
-| `trigger-event` | `org.springframework.boot.context.event.ApplicationReadyEvent` | Event class that starts the scripts in mode `auto`. |
-| `dependencies[]` | *(none)* | Dependencies to wait for, see below. |
-| `dependencies-timeout` | `5m` | Total time to wait for all dependencies. |
-| `dependencies-on-timeout` | `fail` | `fail`, or `skip` the scripts until the next start. |
+groovybase has no configuration file of its own. Its settings are ordinary Spring Boot configuration
+properties of **the application that has the starter on its class path**, and they are written
+wherever the rest of that application's configuration is. Usually that is
+`src/main/resources/application.yml`:
+
+```yaml
+groovybase:
+  lock-timeout: 10m
+  transactional: false
+```
+
+or `src/main/resources/application.properties`:
+
+```properties
+groovybase.lock-timeout=10m
+groovybase.transactional=false
+```
+
+All properties have the prefix `groovybase`. The tables below leave it out: the row `lock-timeout`
+is the property `groovybase.lock-timeout`. The properties are described in the configuration
+metadata, so IDEs offer completion.
+
+Every other place Spring Boot reads configuration from works as well. That is how a value is changed
+for one environment without building the application again:
+
+| Place | Example |
+|---|---|
+| Configuration file inside the application | `src/main/resources/application.yml`, or a profile-specific `application-prod.yml` |
+| Configuration file outside the application | an `application.yml` in the directory the application is started from |
+| Environment variable | `GROOVYBASE_MODE=run-once`, `GROOVYBASE_DEPENDENCIES_TIMEOUT=10m` |
+| Command line argument | `java -jar app.jar --groovybase.dependencies-timeout=10m` |
+| JVM system property | `java -Dgroovybase.dependencies-timeout=10m -jar app.jar` |
+| Test | `@SpringBootTest(properties = "groovybase.fail-action=exception")` |
+
+When a property is set in several places, Spring Boot's usual order decides; a command line
+argument, for example, wins over a configuration file.
+
+One setting is not a property: whether a single script runs in a transaction is written in the
+script file itself, see [Running a script without a transaction](#running-a-script-without-a-transaction).
+
+### When and where they take effect
+
+- **At startup.** The properties are read and validated while the application starts. A value that
+  is not allowed, such as a `lock-ttl` under 3 seconds or a dependency without an address, stops the
+  startup, and the error report says what is wrong. groovybase does not watch the configuration
+  afterwards: a changed value takes effect the next time the application starts.
+- **In one instance.** The properties configure the application instance that reads them. They are
+  not stored with the changelog, and the instances of a cluster do not pass them to each other.
+  Instances that are to share one changelog and one lock therefore need the same `store`, `table`
+  and `lock-table`.
+- **Not always all of them.** Some properties matter only in one mode or with one store; the column
+  *Applies* says when. With `enabled=false` or `mode=off` none of the others has any effect.
+
+### Properties
+
+| Property | Default | Description | Applies |
+|---|---|---|---|
+| `enabled` | `true` | Master switch. | always |
+| `mode` | `auto` | `auto`, `run-once` or `off`. See [Modes](#modes-auto-run-once-off). | always |
+| `locations` | `classpath*:/groovybase/*.groovy` | Resource patterns the scripts are loaded from. | unless `master-file` is set |
+| `master-file` | *(empty)* | XML file that lists the scripts in the order of execution, for example `classpath:/groovybase/master.xml`. When set, `locations` is not used. See [Master file](#master-file). | always |
+| `external-dir` | *(empty)* | Directory with additional `*.groovy` scripts. Disabled when empty. See [Security](#security). | together with `locations`; an error together with `master-file` |
+| `store` | `auto` | Where the changelog and the lock are kept: `auto`, `jdbc`, `mongodb` or `local`. See [Where the changelog is kept](#where-the-changelog-is-kept). | always |
+| `local-dir` | `.groovybase` | Directory of the local H2 or SQLite database. Must survive restarts. | store `local`, also when `auto` chooses it |
+| `table` | `GB_CHANGELOG` | Changelog table, in MongoDB the collection. A plain identifier, optionally `SCHEMA.TABLE`. | every store |
+| `lock-table` | `GB_LOCK` | Lock table, in MongoDB the collection. | every store |
+| `lock-timeout` | `5m` | How long to wait for the lock held by another instance. See [Running in a cluster](#running-in-a-cluster). | always |
+| `lock-ttl` | `60s` | After this time without renewal a lock may be taken over. At least 3 s. | always |
+| `checksum-mismatch` | `fail` | `fail` or `warn` when an executed versioned script was modified. | always |
+| `transactional` | `true` | Whether scripts run in a transaction unless they say otherwise with a [directive](#running-a-script-without-a-transaction). | scripts without a directive |
+| `block-readiness` | `true` | Refuse traffic until the scripts have finished. See [Readiness and health](#readiness-and-health). | mode `auto` |
+| `fail-action` | `exit` | `exit`, `stay-unready`, `exception` or `error` when a run fails. | mode `auto` |
+| `trigger-event` | `org.springframework.boot.context.event.ApplicationReadyEvent` | Event class that starts the scripts. | mode `auto` |
+| `dependencies[]` | *(none)* | Dependencies to wait for, see below and [Waiting for dependencies](#waiting-for-dependencies). | modes `auto` and `run-once` |
+| `dependencies-timeout` | `5m` | Total time to wait for all dependencies. | when there is a dependency |
+| `dependencies-on-timeout` | `fail` | `fail`, or `skip` the scripts until the next start. | when there is a dependency |
 
 One entry of `dependencies[]`:
 
