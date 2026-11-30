@@ -23,16 +23,17 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.support.ResourcePatternUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.StringUtils;
 
 import cz.groovybase.changelog.ChangelogRepository;
-import cz.groovybase.changelog.JdbcChangelogRepository;
 import cz.groovybase.dependency.DependencyCheck;
 import cz.groovybase.dependency.DependencyWaiter;
 import cz.groovybase.dependency.HttpDependencyCheck;
@@ -42,11 +43,11 @@ import cz.groovybase.engine.DefaultScriptBindingsFactory;
 import cz.groovybase.engine.GroovyScriptExecutor;
 import cz.groovybase.engine.ScriptBindingsFactory;
 import cz.groovybase.engine.ScriptExecutor;
-import cz.groovybase.lock.JdbcMigrationLock;
 import cz.groovybase.lock.MigrationLock;
 import cz.groovybase.runner.GroovyBaseRunner;
 import cz.groovybase.runner.MigrationStateHolder;
 import cz.groovybase.runner.RunnerSettings;
+import cz.groovybase.script.MasterFileScriptLocator;
 import cz.groovybase.script.ResourceScriptLocator;
 import cz.groovybase.script.ScriptCatalog;
 import cz.groovybase.script.ScriptLocator;
@@ -72,6 +73,17 @@ public class GroovyBaseAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     ScriptLocator groovyBaseScriptLocator(GroovyBaseProperties properties, ApplicationContext context) {
+        if (StringUtils.hasText(properties.getMasterFile())) {
+            if (StringUtils.hasText(properties.getExternalDir())) {
+                throw new IllegalStateException("groovybase.master-file and groovybase.external-dir cannot be"
+                        + " combined: the master file is the only source of scripts. To run scripts from a"
+                        + " directory, include them in the master file with a file: path.");
+            }
+            String masterFile = properties.getMasterFile().trim();
+            log.info("Scripts are taken from the master file {}, in the order it lists them; groovybase.locations"
+                    + " is not used", masterFile);
+            return new MasterFileScriptLocator(context, masterFile);
+        }
         List<String> locations = new ArrayList<>(properties.getLocations());
         if (StringUtils.hasText(properties.getExternalDir())) {
             Path directory = Path.of(properties.getExternalDir().trim()).toAbsolutePath().normalize();
@@ -100,26 +112,40 @@ public class GroovyBaseAutoConfiguration {
         return new GroovyScriptExecutor(context.getClassLoader());
     }
 
+    /** Without a transaction manager there is nothing to run a script in, whatever the configuration says. */
     @Bean
     @ConditionalOnMissingBean
-    RunnerSettings groovyBaseRunnerSettings(GroovyBaseProperties properties) {
+    RunnerSettings groovyBaseRunnerSettings(GroovyBaseProperties properties, GroovyBaseScriptSupport support) {
         return new RunnerSettings(properties.getLockTimeout(), properties.getChecksumMismatch(),
-                properties.isTransactional(), properties.getDependenciesOnTimeout(), RunnerSettings.newInstanceId());
+                properties.isTransactional() && support.transactionTemplate() != null,
+                properties.getDependenciesOnTimeout(), RunnerSettings.newInstanceId());
+    }
+
+    /**
+     * Where the changelog and the lock are kept. Created only when one of the two beans below is
+     * needed, so an application that brings its own {@link ChangelogRepository} and
+     * {@link MigrationLock} needs none of the stores.
+     */
+    @Bean
+    @Lazy
+    @ConditionalOnMissingBean
+    GroovyBaseStore groovyBaseStore(GroovyBaseProperties properties, RunnerSettings settings,
+            ObjectProvider<DataSource> dataSource, ObjectProvider<GroovyBaseStoreFactory> factories,
+            ApplicationContext context) {
+        return new GroovyBaseStoreSelector(properties, settings.instanceId(), dataSource,
+                factories.orderedStream().toList(), context.getClassLoader()).select();
     }
 
     @Bean
     @ConditionalOnMissingBean
-    ChangelogRepository groovyBaseChangelogRepository(ObjectProvider<DataSource> dataSource,
-            GroovyBaseProperties properties) {
-        return new JdbcChangelogRepository(requireDataSource(dataSource), properties.getTable());
+    ChangelogRepository groovyBaseChangelogRepository(ObjectProvider<GroovyBaseStore> store) {
+        return store.getObject().changelog();
     }
 
     @Bean
     @ConditionalOnMissingBean
-    MigrationLock groovyBaseMigrationLock(ObjectProvider<DataSource> dataSource, GroovyBaseProperties properties,
-            RunnerSettings settings) {
-        return new JdbcMigrationLock(requireDataSource(dataSource), properties.getLockTable(), settings.instanceId(),
-                properties.getLockTtl());
+    MigrationLock groovyBaseMigrationLock(ObjectProvider<GroovyBaseStore> store) {
+        return store.getObject().lock();
     }
 
     @Bean
@@ -144,15 +170,20 @@ public class GroovyBaseAutoConfiguration {
     @ConditionalOnMissingBean
     GroovyBaseScriptSupport groovyBaseScriptSupport(ObjectProvider<DataSource> dataSource,
             ObjectProvider<JdbcTemplate> jdbcTemplate, ObjectProvider<PlatformTransactionManager> transactionManager) {
-        DataSource source = requireDataSource(dataSource);
-        JdbcTemplate jdbc = jdbcTemplate.getIfUnique(() -> new JdbcTemplate(source));
+        DataSource source = dataSource.getIfUnique();
+        JdbcTemplate jdbc = source != null ? jdbcTemplate.getIfUnique(() -> new JdbcTemplate(source))
+                : jdbcTemplate.getIfUnique();
         PlatformTransactionManager manager = transactionManager.getIfUnique();
-        if (manager == null) {
+        if (manager == null && source != null) {
             log.info("No single PlatformTransactionManager bean found; groovybase scripts use plain JDBC"
                     + " transactions on the data source");
             manager = new DataSourceTransactionManager(source);
         }
-        return new GroovyBaseScriptSupport(jdbc, new TransactionTemplate(manager));
+        if (manager == null) {
+            log.info("The application has no DataSource and no single PlatformTransactionManager bean; groovybase"
+                    + " scripts run without a transaction");
+        }
+        return new GroovyBaseScriptSupport(jdbc, manager != null ? new TransactionTemplate(manager) : null);
     }
 
     @Bean
@@ -168,8 +199,10 @@ public class GroovyBaseAutoConfiguration {
             DependencyWaiter dependencies, ObjectProvider<ScriptExecutor> executors,
             ScriptBindingsFactory bindingsFactory, GroovyBaseScriptSupport support, RunnerSettings settings,
             MigrationStateHolder stateHolder) {
+        TransactionOperations scriptTransactions = support.transactionTemplate() != null
+                ? support.transactionTemplate() : TransactionOperations.withoutTransaction();
         return new GroovyBaseRunner(catalog, changelog, lock, dependencies, executors.orderedStream().toList(),
-                bindingsFactory, support.transactionTemplate(), settings, stateHolder);
+                bindingsFactory, scriptTransactions, settings, stateHolder);
     }
 
     @Bean
@@ -201,16 +234,6 @@ public class GroovyBaseAutoConfiguration {
         return new GroovyBaseTrigger(runner, properties, triggerEventType, readinessGate, exitHandler, context);
     }
 
-    private static DataSource requireDataSource(ObjectProvider<DataSource> dataSource) {
-        DataSource source = dataSource.getIfUnique();
-        if (source == null) {
-            throw new IllegalStateException("groovybase needs exactly one DataSource bean (or one marked @Primary)"
-                    + " for its changelog and lock tables. Declare one, or switch groovybase off with"
-                    + " groovybase.enabled=false.");
-        }
-        return source;
-    }
-
     private static DependencyCheck toCheck(GroovyBaseProperties.Dependency dependency) {
         GroovyBaseProperties.Retry retry = dependency.getRetry();
         RetryPolicy policy = new RetryPolicy(retry.getInitialInterval(), retry.getMultiplier(),
@@ -224,6 +247,23 @@ public class GroovyBaseAutoConfiguration {
                 : dependency.getHost() + ":" + dependency.getPort();
         return new TcpDependencyCheck(name, dependency.getHost().trim(), dependency.getPort(),
                 dependency.getTimeout(), policy);
+    }
+
+    /**
+     * The MongoDB store, only when the module groovybase-mongodb and Spring Data MongoDB are on the
+     * class path. It is used when the application has no DataSource, or with groovybase.store=mongodb.
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = { "cz.groovybase.mongodb.MongoChangelogRepository",
+            "org.springframework.data.mongodb.MongoDatabaseFactory" })
+    static class MongoStoreConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(name = "groovyBaseMongoStoreFactory")
+        GroovyBaseStoreFactory groovyBaseMongoStoreFactory(
+                ObjectProvider<org.springframework.data.mongodb.MongoDatabaseFactory> databaseFactory) {
+            return new MongoStoreFactory(databaseFactory);
+        }
     }
 
     /**

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The order is deliberately not the order of the versions. -->
+<groovybase>
+    <include file="b/V2__second.groovy"/>
+    <include file="R__permissions.groovy"/>
+
+    <!-- another master file, its scripts take this place -->
+    <include file="a/nested.xml"/>
+    <include file="classpath:/locator-test/V1__first.groovy"/>
+</groovybase>

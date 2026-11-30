@@ -9,10 +9,10 @@ import cz.groovybase.script.ScriptType;
  * One row of the changelog table: the last execution of one script.
  *
  * @param scriptId     identity of the script, see {@link MigrationScript#id()}
- * @param type         versioned or repeatable
- * @param version      version as written in the file name, {@code null} for repeatable scripts
- * @param description  description part of the file name
- * @param fileName     file name at the time of the execution
+ * @param type         executed once or repeatable
+ * @param version      version as written in the file name, {@code null} for scripts without one
+ * @param description  {@link MigrationScript#description()} at the time of the execution
+ * @param fileName     {@link MigrationScript#fileName()} at the time of the execution
  * @param checksum     SHA-256 of the normalized content that was executed
  * @param status       outcome of the last execution
  * @param executedAt   start of the last execution

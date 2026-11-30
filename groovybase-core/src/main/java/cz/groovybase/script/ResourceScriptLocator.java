@@ -60,7 +60,7 @@ public class ResourceScriptLocator implements ScriptLocator {
         return new ArrayList<>(byLocation.values());
     }
 
-    private MigrationScript read(Resource resource, String location) {
+    static MigrationScript read(Resource resource, String location) {
         try (InputStream in = resource.getInputStream()) {
             return MigrationScript.of(resource.getFilename(), location, in.readAllBytes());
         }
@@ -69,7 +69,7 @@ public class ResourceScriptLocator implements ScriptLocator {
         }
     }
 
-    private static String describe(Resource resource) {
+    static String describe(Resource resource) {
         try {
             return resource.getURL().toString();
         }

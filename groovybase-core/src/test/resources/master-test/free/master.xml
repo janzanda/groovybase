@@ -1,0 +1,4 @@
+<groovybase>
+    <include file="shared.groovy"/>
+    <include file="../R__permissions.groovy"/>
+</groovybase>

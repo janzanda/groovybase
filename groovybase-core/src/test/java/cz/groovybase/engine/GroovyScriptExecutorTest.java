@@ -96,6 +96,34 @@ class GroovyScriptExecutorTest {
     }
 
     @Test
+    void scriptIdentifiedByItsPathRunsWhateverItsPathLooksLike() throws Exception {
+        List<Object> sink = new ArrayList<>();
+
+        this.executor.execute(MigrationScript.ofPath("1.0/001-init roles.groovy", "test:a", "sink << 'one'", false),
+                Map.of("sink", sink));
+        this.executor.execute(
+                MigrationScript.ofPath("classpath:/shared/\u010di\u0161t\u011bn\u00ed.groovy", "test:b", "sink << 'two'", true),
+                Map.of("sink", sink));
+        this.executor.execute(MigrationScript.ofPath("../for.groovy", "test:c", "sink << 'three'", false),
+                Map.of("sink", sink));
+
+        assertThat(sink).containsExactly("one", "two", "three");
+    }
+
+    @Test
+    void exceptionOfAScriptIdentifiedByItsPathPointsToItsLine() {
+        Throwable thrown = catchThrowable(() -> this.executor.execute(MigrationScript.ofPath("1.0/001-init.groovy",
+                "test:a", "def a = 1\nthrow new IllegalStateException('role ADMIN is missing')\n", false), Map.of()));
+
+        assertThat(thrown).isExactlyInstanceOf(IllegalStateException.class).hasMessage("role ADMIN is missing");
+        assertThat(thrown.getStackTrace()).anySatisfy(frame -> {
+            assertThat(frame.getFileName()).isEqualTo(
+                    GroovyScriptExecutor.engineFileName(MigrationScript.ofPath("1.0/001-init.groovy", "test:a", "1", false)));
+            assertThat(frame.getLineNumber()).isEqualTo(2);
+        });
+    }
+
+    @Test
     void scriptsDoNotShareVariables() throws Exception {
         this.executor.execute(script("V1__a.groovy", "leaked = 'from V1'"), new HashMap<>());
 

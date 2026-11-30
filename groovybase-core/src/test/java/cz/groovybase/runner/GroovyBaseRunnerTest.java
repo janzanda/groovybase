@@ -37,6 +37,8 @@ import cz.groovybase.lock.LockHandle;
 import cz.groovybase.lock.MigrationLock;
 import cz.groovybase.script.MigrationScript;
 import cz.groovybase.script.ScriptCatalog;
+import cz.groovybase.script.ScriptOrder;
+import cz.groovybase.script.ScriptType;
 import cz.groovybase.script.ScriptValidationException;
 import cz.groovybase.testsupport.TestDatabases;
 
@@ -151,6 +153,67 @@ class GroovyBaseRunnerTest {
         assertThat(this.stateHolder.get().planned()).isEqualTo(4);
         assertThat(this.stateHolder.get().finishedAt()).isNotNull();
         assertThat(this.jdbc.queryForObject("SELECT LOCKED_BY FROM " + LOCK, String.class)).isNull();
+    }
+
+    @Test
+    void executesScriptsOfAListedCatalogInTheListedOrder() {
+        MigrationScript ten = event("V10__c.groovy", "ten");
+        MigrationScript repeatable = event("R__refresh.groovy", "repeatable");
+        MigrationScript one = event("V1__a.groovy", "one");
+
+        MigrationResult first = listedRunner(ten, repeatable, one).run();
+
+        assertThat(first.isSuccess()).isTrue();
+        assertThat(first.executedScripts()).containsExactly("V10__c.groovy", "R__refresh.groovy", "V1__a.groovy");
+        assertThat(events()).containsExactly("ten", "repeatable", "one");
+        assertThat(this.changelog.findAll()).containsOnlyKeys("V:10", "R:refresh", "V:1");
+
+        // A script added at the front runs now; nothing that has been executed runs again.
+        MigrationResult second = listedRunner(event("V2__b.groovy", "two"), ten, repeatable, one).run();
+
+        assertThat(second.isSuccess()).isTrue();
+        assertThat(second.executedScripts()).containsExactly("V2__b.groovy");
+        assertThat(events()).containsExactly("ten", "repeatable", "one", "two");
+    }
+
+    @Test
+    void scriptsIdentifiedByTheirPathAreRunAndRecordedUnderTheirPath() {
+        String body = """
+                jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', scriptName)
+                jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', log.name)
+                """;
+        MigrationScript first = MigrationScript.ofPath("1.0/init.groovy", "test:a", body, false);
+        MigrationScript second = MigrationScript.ofPath("1.1/init.groovy", "test:b", body + "// 1.1\n", false);
+        MigrationScript refresh = MigrationScript.ofPath("common/refresh.groovy", "test:c", body, true);
+
+        MigrationResult result = listedRunner(first, refresh, second).run();
+
+        assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
+        assertThat(result.executedScripts()).containsExactly("1.0/init.groovy", "common/refresh.groovy",
+                "1.1/init.groovy");
+        assertThat(events()).containsExactly("1.0/init.groovy", "groovybase.script.1_0/init",
+                "common/refresh.groovy", "groovybase.script.common/refresh", "1.1/init.groovy",
+                "groovybase.script.1_1/init");
+        Map<String, ChangelogEntry> entries = this.changelog.findAll();
+        assertThat(entries).containsOnlyKeys("P:1.0/init.groovy", "P:common/refresh.groovy", "P:1.1/init.groovy");
+        ChangelogEntry entry = entries.get("P:1.0/init.groovy");
+        assertThat(entry.type()).isEqualTo(ScriptType.VERSIONED);
+        assertThat(entry.version()).isNull();
+        assertThat(entry.description()).isEqualTo("init");
+        assertThat(entry.fileName()).isEqualTo("1.0/init.groovy");
+        assertThat(entries.get("P:common/refresh.groovy").type()).isEqualTo(ScriptType.REPEATABLE);
+
+        MigrationResult again = listedRunner(first, refresh, second).run();
+
+        assertThat(again.isSuccess()).isTrue();
+        assertThat(again.executedScripts()).isEmpty();
+    }
+
+    private GroovyBaseRunner listedRunner(MigrationScript... scripts) {
+        return new GroovyBaseRunner(ScriptCatalog.of(Arrays.asList(scripts), ScriptOrder.AS_LISTED), this.changelog,
+                jdbcLock("runner"), NO_DEPENDENCIES, List.of(new GroovyScriptExecutor()),
+                new DefaultScriptBindingsFactory(this.context, this.jdbc, this.tx), this.tx,
+                RunnerSettings.defaults(), this.stateHolder);
     }
 
     @Test

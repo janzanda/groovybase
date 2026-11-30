@@ -8,11 +8,22 @@ import java.util.Map;
  */
 public interface ChangelogRepository {
 
-    /** Creates the changelog table if it does not exist yet. */
+    /** Creates the changelog table (or whatever the store keeps the changelog in) if it does not exist yet. */
     void ensureTable();
 
     /** All entries keyed by script identity. */
     Map<String, ChangelogEntry> findAll();
+
+    /**
+     * Whether {@link #record} can take part in the transaction a script runs in. That is only possible
+     * when the changelog is stored in the database those transactions run on. A repository that keeps
+     * the changelog elsewhere (another database, a file, a document store) returns {@code false}; its
+     * records are then written with {@link #recordInNewTransaction} after the script, and its
+     * transaction, have finished, and {@link #record} is never called.
+     */
+    default boolean joinsScriptTransaction() {
+        return true;
+    }
 
     /**
      * Stores the entry using the caller's transaction, so that the record commits (or rolls back)

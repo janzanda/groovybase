@@ -39,6 +39,7 @@
 
     <modules>
         <module>groovybase-core</module>
+        <module>groovybase-mongodb</module>
         <module>groovybase-spring-boot-starter</module>
     </modules>
 
@@ -75,6 +76,11 @@
             <dependency>
                 <groupId>io.github.janzanda</groupId>
                 <artifactId>groovybase-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.janzanda</groupId>
+                <artifactId>groovybase-mongodb</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

@@ -1,0 +1,4 @@
+<groovybase>
+    <include file="V3__third.groovy"/>
+    <include file="../b/V4__fourth.groovy"/>
+</groovybase>

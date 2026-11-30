@@ -25,6 +25,54 @@ class ScriptCatalogTest {
     }
 
     @Test
+    void listedOrderIsKeptWhenAskedFor() {
+        ScriptCatalog catalog = ScriptCatalog.of(List.of(script("V10__ten.groovy"), script("R__zeta.groovy"),
+                script("V2__two.groovy"), script("R__alpha.groovy")), ScriptOrder.AS_LISTED);
+
+        assertThat(catalog.order()).isEqualTo(ScriptOrder.AS_LISTED);
+        assertThat(catalog.scripts()).extracting(MigrationScript::fileName).containsExactly("V10__ten.groovy",
+                "R__zeta.groovy", "V2__two.groovy", "R__alpha.groovy");
+    }
+
+    @Test
+    void catalogIsOrderedByVersionUnlessToldOtherwise() {
+        ScriptLocator locator = () -> List.of(script("V2__two.groovy"), script("V1__one.groovy"));
+
+        assertThat(ScriptCatalog.of(List.of()).order()).isEqualTo(ScriptOrder.BY_VERSION);
+        assertThat(ScriptCatalog.load(locator).order()).isEqualTo(ScriptOrder.BY_VERSION);
+        assertThat(ScriptCatalog.load(locator).scripts()).extracting(MigrationScript::fileName)
+                .containsExactly("V1__one.groovy", "V2__two.groovy");
+    }
+
+    @Test
+    void duplicateVersionIsRejectedInListedOrderToo() {
+        assertThatExceptionOfType(ScriptValidationException.class).isThrownBy(() -> ScriptCatalog
+                .of(List.of(script("V1__a.groovy"), script("V2__b.groovy"), script("V001__c.groovy")),
+                        ScriptOrder.AS_LISTED))
+                .withMessageContaining("Duplicate script version 1");
+    }
+
+    @Test
+    void scriptsIdentifiedByTheirPathNeedAListedOrder() {
+        MigrationScript byPath = MigrationScript.ofPath("1.0/init.groovy", "test:/1.0/init.groovy", "println 1", false);
+
+        assertThat(ScriptCatalog.of(List.of(script("V1__a.groovy"), byPath), ScriptOrder.AS_LISTED).scripts())
+                .extracting(MigrationScript::id).containsExactly("V:1", "P:1.0/init.groovy");
+        assertThatExceptionOfType(ScriptValidationException.class)
+                .isThrownBy(() -> ScriptCatalog.of(List.of(script("V1__a.groovy"), byPath)))
+                .withMessageContaining("1.0/init.groovy").withMessageContaining("has no version to be ordered by");
+    }
+
+    @Test
+    void rejectsTheSamePathTwice() {
+        assertThatExceptionOfType(ScriptValidationException.class).isThrownBy(() -> ScriptCatalog.of(List.of(
+                MigrationScript.ofPath("1.0/init.groovy", "test:/a", "println 1", false),
+                MigrationScript.ofPath("1.0/init.groovy", "test:/b", "println 2", true)), ScriptOrder.AS_LISTED))
+                .withMessageContaining("Duplicate script path '1.0/init.groovy'").withMessageContaining("test:/a")
+                .withMessageContaining("test:/b");
+    }
+
+    @Test
     void identityIsTheNormalizedVersion() {
         assertThat(script("V001__init-roles.groovy").id()).isEqualTo("V:1");
         assertThat(script("V1_2__x.groovy").id()).isEqualTo("V:1.2");

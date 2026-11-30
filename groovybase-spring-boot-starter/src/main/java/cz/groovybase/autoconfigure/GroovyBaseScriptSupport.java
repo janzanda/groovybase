@@ -11,9 +11,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * so that they never compete with the application's own beans of those types.
  *
  * @param jdbcTemplate        the application's {@code JdbcTemplate} if it has exactly one, otherwise
- *                            one created on the application's data source
+ *                            one created on the application's data source; {@code null} if the
+ *                            application has no data source
  * @param transactionTemplate transactions of the application's transaction manager if it has exactly
- *                            one, otherwise plain JDBC transactions on the data source
+ *                            one, otherwise plain JDBC transactions on the data source; {@code null}
+ *                            if the application has neither
  */
 public record GroovyBaseScriptSupport(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate) {
 }

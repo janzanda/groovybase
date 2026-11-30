@@ -4,15 +4,10 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.sql.DataSource;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,6 +15,8 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionOperations;
 
 import cz.groovybase.GroovyBaseException;
+import cz.groovybase.jdbc.DatabasePlatform;
+import cz.groovybase.jdbc.JdbcSchema;
 import cz.groovybase.jdbc.JdbcTables;
 
 /**
@@ -29,17 +26,14 @@ import cz.groovybase.jdbc.JdbcTables;
  * succeeds only if the row is free or expired. While the lock is held, a heartbeat thread keeps pushing
  * the expiration forward, so a lock is only ever taken over when its owner died (or lost the database)
  * without releasing it. Expiration is computed from the database clock, not from the clocks of the
- * instances.
+ * instances. Where the database has a function for the current time in epoch milliseconds
+ * ({@link DatabasePlatform#currentTimeMillisQuery()}), that one is used; otherwise
+ * {@code CURRENT_TIMESTAMP} is read through JDBC.
  */
-public class JdbcMigrationLock implements MigrationLock {
+public class JdbcMigrationLock extends HeartbeatMigrationLock {
 
     /** Default table name. */
-    public static final String DEFAULT_TABLE = "GB_LOCK";
-
-    /** Default time after which a lock that is not renewed may be taken over. */
-    public static final Duration DEFAULT_TTL = Duration.ofSeconds(60);
-
-    private static final Logger log = LoggerFactory.getLogger(JdbcMigrationLock.class);
+    public static final String DEFAULT_TABLE = JdbcSchema.DEFAULT_LOCK_TABLE;
 
     private final JdbcOperations jdbc;
 
@@ -47,21 +41,15 @@ public class JdbcMigrationLock implements MigrationLock {
 
     private final String table;
 
-    private final String owner;
-
-    private final Duration ttl;
-
-    private final Duration heartbeatInterval;
-
-    private final Duration pollInterval;
-
     private final AtomicBoolean tableEnsured = new AtomicBoolean();
+
+    private volatile DatabasePlatform platform;
 
     /**
      * Creates a lock renewed three times per time-to-live and polled once per second while waiting.
      */
     public JdbcMigrationLock(DataSource dataSource, String table, String owner, Duration ttl) {
-        this(dataSource, table, owner, ttl, ttl.dividedBy(3), min(Duration.ofSeconds(1), ttl.dividedBy(3)));
+        this(dataSource, table, owner, ttl, defaultHeartbeatInterval(ttl), defaultPollInterval(ttl));
     }
 
     public JdbcMigrationLock(DataSource dataSource, String table, String owner, Duration ttl,
@@ -72,46 +60,15 @@ public class JdbcMigrationLock implements MigrationLock {
 
     public JdbcMigrationLock(JdbcOperations jdbc, TransactionOperations bookkeeping, String table, String owner,
             Duration ttl, Duration heartbeatInterval, Duration pollInterval) {
-        if (ttl.toMillis() <= 0 || heartbeatInterval.toMillis() <= 0 || pollInterval.toMillis() <= 0) {
-            throw new IllegalArgumentException("Lock ttl, heartbeat interval and poll interval must be positive");
-        }
+        super(JdbcTables.requireValidName(table), owner, ttl, heartbeatInterval, pollInterval);
         this.jdbc = jdbc;
         this.bookkeeping = bookkeeping;
-        this.table = JdbcTables.requireValidName(table);
-        this.owner = owner;
-        this.ttl = ttl;
-        this.heartbeatInterval = heartbeatInterval;
-        this.pollInterval = pollInterval;
+        this.table = table;
     }
 
     @Override
-    public LockHandle acquire(Duration waitTimeout) {
+    protected void prepare() {
         ensureTable();
-        long deadline = System.nanoTime() + waitTimeout.toNanos();
-        boolean announced = false;
-        while (true) {
-            long attemptStarted = System.nanoTime();
-            Attempt attempt = tryAcquire();
-            if (attempt.acquired()) {
-                if (attempt.previousOwner() != null) {
-                    log.warn("Took over lock {} from '{}', whose lock expired without being released", this.table,
-                            attempt.previousOwner());
-                }
-                log.debug("Acquired lock {} as '{}'", this.table, this.owner);
-                return new Handle(attemptStarted);
-            }
-            if (!announced) {
-                log.info("Lock {} is held by '{}', waiting up to {} for it", this.table, attempt.previousOwner(),
-                        waitTimeout);
-                announced = true;
-            }
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) {
-                throw new LockTimeoutException("Could not acquire lock " + this.table + " within " + waitTimeout
-                        + ": held by '" + attempt.previousOwner() + "' since " + attempt.lockedAt());
-            }
-            sleep(Math.min(remaining, this.pollInterval.toNanos()));
-        }
     }
 
     /** Creates the lock table and its single row if they do not exist yet. */
@@ -119,16 +76,12 @@ public class JdbcMigrationLock implements MigrationLock {
         if (this.tableEnsured.get()) {
             return;
         }
-        JdbcTables.ensureExists(this.jdbc, this.bookkeeping, this.table, "CREATE TABLE " + this.table + " ("
-                + "ID INTEGER NOT NULL, "
-                + "LOCKED_BY VARCHAR(255), "
-                + "LOCKED_AT BIGINT, "
-                + "EXPIRES_AT BIGINT, "
-                + "CONSTRAINT PK_" + JdbcTables.simpleName(this.table) + " PRIMARY KEY (ID))");
+        JdbcTables.ensureExists(this.jdbc, this.bookkeeping, this.table,
+                () -> JdbcSchema.lockTable(platform(), this.table));
         if (!rowExists()) {
             try {
                 this.bookkeeping.executeWithoutResult(
-                        status -> this.jdbc.update("INSERT INTO " + this.table + " (ID) VALUES (1)"));
+                        status -> this.jdbc.update(JdbcSchema.lockRow(this.table)));
             }
             catch (DataAccessException | TransactionException ex) {
                 if (!rowExists()) {
@@ -145,13 +98,17 @@ public class JdbcMigrationLock implements MigrationLock {
         return count != null && count > 0;
     }
 
-    private Attempt tryAcquire() {
+    @Override
+    protected Attempt tryAcquire() {
+        // Who holds the row is only needed for messages, so it is read in a transaction of its own.
+        // MariaDB 11.8 rejects the UPDATE below ("Record has changed since last read") if the row has
+        // changed since the same transaction read it, instead of evaluating the condition again.
+        Row before = this.bookkeeping.execute(status -> readRow());
         return this.bookkeeping.execute(status -> {
             long now = databaseTime();
-            Row before = readRow();
             int updated = this.jdbc.update("UPDATE " + this.table + " SET LOCKED_BY = ?, LOCKED_AT = ?,"
-                    + " EXPIRES_AT = ? WHERE ID = 1 AND (LOCKED_BY IS NULL OR EXPIRES_AT < ?)", this.owner, now,
-                    now + this.ttl.toMillis(), now);
+                    + " EXPIRES_AT = ? WHERE ID = 1 AND (LOCKED_BY IS NULL OR EXPIRES_AT < ?)", owner(), now,
+                    now + ttl().toMillis(), now);
             if (updated == 1) {
                 return new Attempt(true, before.lockedBy(), null);
             }
@@ -164,27 +121,41 @@ public class JdbcMigrationLock implements MigrationLock {
 
     private Row readRow() {
         List<Row> rows = this.jdbc.query("SELECT LOCKED_BY, LOCKED_AT FROM " + this.table + " WHERE ID = 1",
-                (rs, index) -> new Row(rs.getString(1), rs.getObject(2, Long.class)));
+                (rs, index) -> {
+                    String lockedBy = rs.getString(1);
+                    long lockedAt = rs.getLong(2);
+                    return new Row(lockedBy, rs.wasNull() ? null : lockedAt);
+                });
         return rows.isEmpty() ? new Row(null, null) : rows.get(0);
     }
 
-    private boolean renew() {
+    @Override
+    protected boolean renew() {
         Integer updated = this.bookkeeping.execute(status -> {
             long now = databaseTime();
             return this.jdbc.update("UPDATE " + this.table + " SET EXPIRES_AT = ? WHERE ID = 1 AND LOCKED_BY = ?",
-                    now + this.ttl.toMillis(), this.owner);
+                    now + ttl().toMillis(), owner());
         });
         return updated != null && updated == 1;
     }
 
-    private void release() {
+    @Override
+    protected void release() {
         this.bookkeeping.executeWithoutResult(status -> this.jdbc.update("UPDATE " + this.table
                 + " SET LOCKED_BY = NULL, LOCKED_AT = NULL, EXPIRES_AT = NULL WHERE ID = 1 AND LOCKED_BY = ?",
-                this.owner));
+                owner()));
     }
 
     /** Current time of the database in epoch milliseconds. */
     private long databaseTime() {
+        String query = platform().currentTimeMillisQuery();
+        if (query != null) {
+            Long millis = this.jdbc.queryForObject(query, Long.class);
+            if (millis == null) {
+                throw new GroovyBaseException("The database did not report its current time (" + query + ")");
+            }
+            return millis;
+        }
         Timestamp now = this.jdbc.queryForObject("SELECT CURRENT_TIMESTAMP FROM " + this.table + " WHERE ID = 1",
                 Timestamp.class);
         if (now == null) {
@@ -193,96 +164,16 @@ public class JdbcMigrationLock implements MigrationLock {
         return now.getTime();
     }
 
-    private static void sleep(long nanos) {
-        try {
-            TimeUnit.NANOSECONDS.sleep(nanos);
+    /** The database behind the lock, looked up once. */
+    private DatabasePlatform platform() {
+        DatabasePlatform detected = this.platform;
+        if (detected == null) {
+            detected = DatabasePlatform.detect(this.jdbc);
+            this.platform = detected;
         }
-        catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new GroovyBaseException("Interrupted while waiting for the lock", ex);
-        }
-    }
-
-    private static Duration min(Duration left, Duration right) {
-        return left.compareTo(right) <= 0 ? left : right;
-    }
-
-    /**
-     * @param acquired      whether the lock is ours now
-     * @param previousOwner on success the owner whose expired lock was taken over (or {@code null}),
-     *                      on failure the current holder
-     * @param lockedAt      on failure the time the current holder took the lock
-     */
-    private record Attempt(boolean acquired, String previousOwner, Instant lockedAt) {
+        return detected;
     }
 
     private record Row(String lockedBy, Long lockedAt) {
-    }
-
-    private final class Handle implements LockHandle {
-
-        private final ScheduledExecutorService heartbeat;
-
-        private final AtomicBoolean released = new AtomicBoolean();
-
-        private volatile boolean lost;
-
-        /** Local monotonic time until which the row is known to carry our owner and a future expiration. */
-        private volatile long confirmedUntil;
-
-        Handle(long acquiredAt) {
-            this.confirmedUntil = acquiredAt + JdbcMigrationLock.this.ttl.toNanos();
-            this.heartbeat = Executors.newSingleThreadScheduledExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "groovybase-lock-heartbeat");
-                thread.setDaemon(true);
-                return thread;
-            });
-            long interval = JdbcMigrationLock.this.heartbeatInterval.toNanos();
-            this.heartbeat.scheduleWithFixedDelay(this::beat, interval, interval, TimeUnit.NANOSECONDS);
-        }
-
-        private void beat() {
-            if (this.released.get() || this.lost) {
-                return;
-            }
-            long started = System.nanoTime();
-            try {
-                if (renew()) {
-                    this.confirmedUntil = started + JdbcMigrationLock.this.ttl.toNanos();
-                }
-                else if (!this.released.get()) {
-                    this.lost = true;
-                    log.error("Lock {} is no longer held by '{}': it expired and was taken over by another"
-                            + " instance. No further scripts will be started here.", JdbcMigrationLock.this.table,
-                            JdbcMigrationLock.this.owner);
-                }
-            }
-            catch (RuntimeException ex) {
-                if (!this.released.get()) {
-                    log.warn("Could not renew lock {}: {}", JdbcMigrationLock.this.table, ex.toString());
-                }
-            }
-        }
-
-        @Override
-        public boolean isValid() {
-            return !this.released.get() && !this.lost && System.nanoTime() - this.confirmedUntil < 0;
-        }
-
-        @Override
-        public void close() {
-            if (!this.released.compareAndSet(false, true)) {
-                return;
-            }
-            this.heartbeat.shutdownNow();
-            try {
-                release();
-                log.debug("Released lock {}", JdbcMigrationLock.this.table);
-            }
-            catch (RuntimeException ex) {
-                log.warn("Could not release lock {}; it will expire in at most {}: {}", JdbcMigrationLock.this.table,
-                        JdbcMigrationLock.this.ttl, ex.toString());
-            }
-        }
     }
 }

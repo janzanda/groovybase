@@ -35,6 +35,20 @@ class ScriptNameTest {
     }
 
     @Test
+    void tellsANameOfTheConventionFromAFreeName() {
+        assertThat(ScriptName.followsConvention("V001__init-roles.groovy")).isTrue();
+        assertThat(ScriptName.followsConvention("V1.2__a.kts")).isTrue();
+        assertThat(ScriptName.followsConvention("R__refresh-cache.groovy")).isTrue();
+
+        assertThat(ScriptName.followsConvention("init-roles.groovy")).isFalse();
+        assertThat(ScriptName.followsConvention("V1_init.groovy")).isFalse();
+        assertThat(ScriptName.followsConvention("v001__init-roles.groovy")).isFalse();
+        assertThat(ScriptName.followsConvention("R_refresh.groovy")).isFalse();
+        assertThat(ScriptName.followsConvention("V001__init-roles")).isFalse();
+        assertThat(ScriptName.followsConvention(null)).isFalse();
+    }
+
+    @Test
     void parsesRepeatableName() {
         ScriptName name = ScriptName.parse("R__refresh-cache.groovy");
 

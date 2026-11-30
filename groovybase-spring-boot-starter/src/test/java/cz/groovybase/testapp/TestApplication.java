@@ -20,11 +20,13 @@ import cz.groovybase.runner.MigrationStateHolder;
 
 /**
  * A minimal application that uses the starter the way a real one would: nothing but the dependency
- * and a data source, with plain JDBC transactions. JPA is on the test classpath only for
- * {@code JpaTestApplication} and is switched off here.
+ * and a data source, with plain JDBC transactions. JPA and MongoDB are on the test classpath only for
+ * {@code JpaTestApplication} and {@code MongoTestApplication} and are switched off here.
  */
 @SpringBootApplication(excludeName = { "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration",
-        "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration" })
+        "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
+        "org.springframework.boot.mongodb.autoconfigure.MongoAutoConfiguration",
+        "org.springframework.boot.data.mongodb.autoconfigure.DataMongoAutoConfiguration" })
 public class TestApplication {
 
     public static void main(String[] args) {

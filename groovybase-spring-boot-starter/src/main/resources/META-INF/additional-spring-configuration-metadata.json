@@ -15,6 +15,27 @@
   ],
   "hints": [
     {
+      "name": "groovybase.store",
+      "values": [
+        {
+          "value": "auto",
+          "description": "The database of the application if it has a DataSource, otherwise MongoDB (module groovybase-mongodb), otherwise a local embedded database."
+        },
+        {
+          "value": "jdbc",
+          "description": "Two tables in the database of the application."
+        },
+        {
+          "value": "mongodb",
+          "description": "Two collections in the MongoDB database of the application (module groovybase-mongodb)."
+        },
+        {
+          "value": "local",
+          "description": "A private H2 or SQLite database in groovybase.local-dir, not shared between machines."
+        }
+      ]
+    },
+    {
       "name": "groovybase.mode",
       "values": [
         {

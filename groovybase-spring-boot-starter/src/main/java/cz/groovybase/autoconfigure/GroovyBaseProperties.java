@@ -48,6 +48,14 @@ public class GroovyBaseProperties {
     private List<@NotBlank String> locations = new ArrayList<>(List.of("classpath*:/groovybase/*.groovy"));
 
     /**
+     * Master file: an XML file that lists the scripts, and other master files, in the order in which
+     * they are executed, with paths relative to itself. For example
+     * classpath:/groovybase/master.xml. When set, it is the only source of scripts and 'locations'
+     * is not used. Empty by default.
+     */
+    private String masterFile = "";
+
+    /**
      * Directory on the file system with additional scripts (*.groovy). Empty by default, which
      * disables it. SECURITY: whoever can write to this directory can execute arbitrary code inside
      * the application.
@@ -55,14 +63,31 @@ public class GroovyBaseProperties {
     private String externalDir = "";
 
     /**
-     * Name of the table that records executed scripts. Created automatically.
+     * Where the changelog and the lock are kept: 'auto' uses the database of the application if it
+     * has a DataSource, otherwise MongoDB (with the module groovybase-mongodb), otherwise a local
+     * embedded database; 'jdbc', 'mongodb' and 'local' force one of them.
+     */
+    @NotNull
+    private StoreType store = StoreType.AUTO;
+
+    /**
+     * Directory of the local embedded database (H2 or SQLite) that is used when the application has
+     * no database, or with store 'local'. It must survive restarts of the application.
+     */
+    @NotBlank
+    private String localDir = ".groovybase";
+
+    /**
+     * Name of the table (in MongoDB, of the collection) that records executed scripts. Created
+     * automatically.
      */
     @NotBlank
     @Pattern(regexp = TABLE_NAME, message = "must be a plain SQL identifier, optionally schema-qualified")
     private String table = "GB_CHANGELOG";
 
     /**
-     * Name of the table that holds the cluster lock. Created automatically.
+     * Name of the table (in MongoDB, of the collection) that holds the cluster lock. Created
+     * automatically.
      */
     @NotBlank
     @Pattern(regexp = TABLE_NAME, message = "must be a plain SQL identifier, optionally schema-qualified")
@@ -157,12 +182,36 @@ public class GroovyBaseProperties {
         this.locations = locations;
     }
 
+    public String getMasterFile() {
+        return this.masterFile;
+    }
+
+    public void setMasterFile(String masterFile) {
+        this.masterFile = masterFile;
+    }
+
     public String getExternalDir() {
         return this.externalDir;
     }
 
     public void setExternalDir(String externalDir) {
         this.externalDir = externalDir;
+    }
+
+    public StoreType getStore() {
+        return this.store;
+    }
+
+    public void setStore(StoreType store) {
+        this.store = store;
+    }
+
+    public String getLocalDir() {
+        return this.localDir;
+    }
+
+    public void setLocalDir(String localDir) {
+        this.localDir = localDir;
     }
 
     public String getTable() {

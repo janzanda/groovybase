@@ -16,8 +16,9 @@ import cz.groovybase.script.MigrationScript;
  * <li>{@code ctx} the {@link ApplicationContext} ({@code ctx.getBean(...)})</li>
  * <li>{@code log} an SLF4J logger named {@code groovybase.script.<script name>}</li>
  * <li>{@code env} the {@link org.springframework.core.env.Environment}</li>
- * <li>{@code jdbc} a {@link JdbcTemplate}</li>
- * <li>{@code tx} a {@link TransactionTemplate} for scripts that manage transactions themselves</li>
+ * <li>{@code jdbc} a {@link JdbcTemplate}, if the application has a database</li>
+ * <li>{@code tx} a {@link TransactionTemplate} for scripts that manage transactions themselves, if the
+ * application has a transaction manager</li>
  * <li>{@code scriptName} the file name of the script</li>
  * </ul>
  */
@@ -32,6 +33,10 @@ public class DefaultScriptBindingsFactory implements ScriptBindingsFactory {
 
     private final TransactionTemplate transactionTemplate;
 
+    /**
+     * @param jdbcTemplate        bound as {@code jdbc}; {@code null} leaves the variable undefined
+     * @param transactionTemplate bound as {@code tx}; {@code null} leaves the variable undefined
+     */
     public DefaultScriptBindingsFactory(ApplicationContext applicationContext, JdbcTemplate jdbcTemplate,
             TransactionTemplate transactionTemplate) {
         this.applicationContext = applicationContext;
@@ -45,8 +50,12 @@ public class DefaultScriptBindingsFactory implements ScriptBindingsFactory {
         bindings.put("ctx", this.applicationContext);
         bindings.put("log", LoggerFactory.getLogger(loggerName(script)));
         bindings.put("env", this.applicationContext.getEnvironment());
-        bindings.put("jdbc", this.jdbcTemplate);
-        bindings.put("tx", this.transactionTemplate);
+        if (this.jdbcTemplate != null) {
+            bindings.put("jdbc", this.jdbcTemplate);
+        }
+        if (this.transactionTemplate != null) {
+            bindings.put("tx", this.transactionTemplate);
+        }
         bindings.put("scriptName", script.fileName());
         return bindings;
     }

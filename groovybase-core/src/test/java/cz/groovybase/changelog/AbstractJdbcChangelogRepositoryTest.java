@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import cz.groovybase.script.MigrationScript;
 import cz.groovybase.script.ScriptType;
+import cz.groovybase.testsupport.CapturedLog;
 import cz.groovybase.testsupport.TestDatabases;
 
 abstract class AbstractJdbcChangelogRepositoryTest {
@@ -36,6 +37,16 @@ abstract class AbstractJdbcChangelogRepositoryTest {
     private JdbcChangelogRepository repository;
 
     protected abstract DataSource dataSource();
+
+    /** A schema of the database that tables can be created in, for the schema-qualified table name. */
+    protected String schema() {
+        return "PUBLIC";
+    }
+
+    /** Whether {@link #dataSource()} is a database that lives in memory only. */
+    protected boolean inMemory() {
+        return false;
+    }
 
     @BeforeEach
     void setUp() {
@@ -65,6 +76,22 @@ abstract class AbstractJdbcChangelogRepositoryTest {
     }
 
     @Test
+    void ensureTableWarnsOnlyAboutAnInMemoryDatabase() {
+        String fresh = TestDatabases.uniqueName("GB_CL");
+        try (CapturedLog log = new CapturedLog(JdbcChangelogRepository.class)) {
+            JdbcChangelogRepository other = new JdbcChangelogRepository(this.dataSource, fresh);
+            other.ensureTable();
+            assertThat(log.warningsAbout(fresh)).hasSize(inMemory() ? 1 : 0);
+
+            // The table exists now; where it is has not changed.
+            other.ensureTable();
+            assertThat(log.warningsAbout(fresh)).hasSize(inMemory() ? 2 : 0);
+            assertThat(log.warningsAbout(fresh)).allSatisfy(warning -> assertThat(warning)
+                    .contains("The changelog table " + fresh + " is in an in-memory").contains("every script runs again"));
+        }
+    }
+
+    @Test
     void storesAndReadsAllFields() {
         MigrationScript versioned = script("V001__init-roles.groovy", "println 1");
         MigrationScript repeatable = script("R__refresh.groovy", "println 2");
@@ -81,6 +108,26 @@ abstract class AbstractJdbcChangelogRepositoryTest {
         assertThat(entries.get("R:refresh")).isEqualTo(new ChangelogEntry("R:refresh", ScriptType.REPEATABLE, null,
                 "refresh", "R__refresh.groovy", repeatable.checksum(), ExecutionStatus.FAILED, NOW.plusSeconds(1), 7,
                 "boom", "host-b/2", 1));
+    }
+
+    @Test
+    void storesAndReadsAScriptIdentifiedByItsPath() {
+        String path = "release-10/" + "d/".repeat(84) + "init.groovy";
+        assertThat(path).hasSize(MigrationScript.MAX_PATH_LENGTH);
+        MigrationScript once = MigrationScript.ofPath(path, "test:a", "println 1", false);
+        MigrationScript repeatable = MigrationScript.ofPath("common/refresh.groovy", "test:b", "println 2", true);
+
+        this.repository.recordInNewTransaction(ChangelogEntry.success(once, NOW, 42, "host-a/1"));
+        this.repository.recordInNewTransaction(ChangelogEntry.success(repeatable, NOW, 7, "host-a/1"));
+        this.repository.recordInNewTransaction(ChangelogEntry.success(once, NOW, 43, "host-a/1"));
+
+        Map<String, ChangelogEntry> entries = this.repository.findAll();
+        assertThat(entries).containsOnlyKeys("P:" + path, "P:common/refresh.groovy");
+        assertThat(entries.get("P:" + path)).isEqualTo(new ChangelogEntry("P:" + path, ScriptType.VERSIONED, null,
+                "init", path, once.checksum(), ExecutionStatus.SUCCESS, NOW, 43, null, "host-a/1", 2));
+        assertThat(entries.get("P:common/refresh.groovy")).isEqualTo(new ChangelogEntry("P:common/refresh.groovy",
+                ScriptType.REPEATABLE, null, "refresh", "common/refresh.groovy", repeatable.checksum(),
+                ExecutionStatus.SUCCESS, NOW, 7, null, "host-a/1", 1));
     }
 
     @Test
@@ -141,7 +188,7 @@ abstract class AbstractJdbcChangelogRepositoryTest {
 
     @Test
     void schemaQualifiedTableNameWorks() {
-        String qualified = "PUBLIC." + TestDatabases.uniqueName("GB_CL_Q");
+        String qualified = schema() + "." + TestDatabases.uniqueName("GB_CL_Q");
         JdbcChangelogRepository qualifiedRepository = new JdbcChangelogRepository(this.dataSource, qualified);
 
         qualifiedRepository.ensureTable();

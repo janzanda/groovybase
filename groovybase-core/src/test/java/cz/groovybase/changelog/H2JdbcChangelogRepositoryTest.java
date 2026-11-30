@@ -10,4 +10,9 @@ class H2JdbcChangelogRepositoryTest extends AbstractJdbcChangelogRepositoryTest 
     protected DataSource dataSource() {
         return TestDatabases.h2();
     }
+
+    @Override
+    protected boolean inMemory() {
+        return true;
+    }
 }

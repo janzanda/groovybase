@@ -59,9 +59,11 @@ public class GroovyBaseRunner {
     private final AtomicBoolean running = new AtomicBoolean();
 
     /**
-     * @param scriptTransactions transactions scripts run in; must be backed by a transaction manager
-     *                           that manages the data source the changelog is stored in, so that the
-     *                           record of a successful script commits together with its work
+     * @param scriptTransactions transactions scripts run in. If the changelog
+     *                           {@linkplain ChangelogRepository#joinsScriptTransaction() joins} them,
+     *                           they must be backed by a transaction manager that manages the data
+     *                           source the changelog is stored in, so that the record of a successful
+     *                           script commits together with its work
      * @throws ScriptValidationException if no executor supports one of the scripts
      */
     public GroovyBaseRunner(ScriptCatalog catalog, ChangelogRepository changelog, MigrationLock lock,
@@ -155,7 +157,7 @@ public class GroovyBaseRunner {
             this.changelog.ensureTable();
             MigrationPlan plan;
             try {
-                plan = MigrationPlanner.plan(this.catalog.scripts(), this.changelog.findAll(),
+                plan = MigrationPlanner.plan(this.catalog.scripts(), this.catalog.order(), this.changelog.findAll(),
                         this.settings.checksumMismatch());
             }
             catch (ChecksumMismatchException ex) {
@@ -204,7 +206,7 @@ public class GroovyBaseRunner {
         long started = System.nanoTime();
         log.info("Executing {} ({}{})", script.fileName(), reason(item), transactional ? "" : ", no transaction");
         try {
-            if (transactional) {
+            if (transactional && this.changelog.joinsScriptTransaction()) {
                 // The record is written by the script's own transaction: both commit or neither does.
                 this.scriptTransactions.executeWithoutResult(status -> {
                     invoke(executor, script, bindings);
@@ -213,7 +215,13 @@ public class GroovyBaseRunner {
                 });
             }
             else {
-                invoke(executor, script, bindings);
+                if (transactional) {
+                    // The changelog is stored elsewhere: record the script once its transaction has committed.
+                    this.scriptTransactions.executeWithoutResult(status -> invoke(executor, script, bindings));
+                }
+                else {
+                    invoke(executor, script, bindings);
+                }
                 this.changelog.recordInNewTransaction(ChangelogEntry.success(script, startedAt,
                         elapsedMillis(started), this.settings.instanceId()));
             }

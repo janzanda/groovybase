@@ -21,6 +21,14 @@ public record ScriptName(ScriptType type, ScriptVersion version, String descript
     private static final Pattern REPEATABLE = Pattern.compile("R__(.+)\\.([A-Za-z0-9]+)");
 
     /**
+     * Whether a file name has the form of the naming convention, so that {@link #parse(String)} is the
+     * way to read it. Any other name is a free name, which only a master file can list.
+     */
+    public static boolean followsConvention(String fileName) {
+        return fileName != null && (VERSIONED.matcher(fileName).matches() || REPEATABLE.matcher(fileName).matches());
+    }
+
+    /**
      * Parses a script file name.
      *
      * @throws ScriptValidationException if the name does not follow the naming convention

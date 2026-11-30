@@ -1,5 +1,7 @@
 package cz.groovybase.jdbc;
 
+import java.util.List;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import javax.sql.DataSource;
@@ -27,6 +29,10 @@ public final class JdbcTables {
 
     private static final Pattern TABLE_NAME = Pattern
             .compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?");
+
+    private static final String HSQLDB_IN_MEMORY = "jdbc:hsqldb:mem:";
+
+    private static final String SQLITE = "jdbc:sqlite:";
 
     private JdbcTables() {
     }
@@ -62,13 +68,16 @@ public final class JdbcTables {
     /**
      * Creates the table unless it already exists. Safe to call from several instances concurrently:
      * if the creation fails because another instance was faster, that is fine.
+     *
+     * @param ddl supplies the {@code CREATE TABLE} statement; only asked when the table is missing
      */
-    public static void ensureExists(JdbcOperations jdbc, TransactionOperations tx, String table, String ddl) {
+    public static void ensureExists(JdbcOperations jdbc, TransactionOperations tx, String table,
+            Supplier<String> ddl) {
         if (exists(jdbc, tx, table)) {
             return;
         }
         try {
-            tx.executeWithoutResult(status -> jdbc.execute(ddl));
+            tx.executeWithoutResult(status -> jdbc.execute(ddl.get()));
             log.info("Created table {}", table);
         }
         catch (DataAccessException | TransactionException ex) {
@@ -77,6 +86,35 @@ public final class JdbcTables {
             }
             log.debug("Table {} was created concurrently by another instance", table);
         }
+    }
+
+    /**
+     * Whether a JDBC URL, in the form {@code DatabaseMetaData.getURL()} reports it, belongs to a database
+     * that lives in the memory of the process and is gone when the process ends. The in-memory URLs of
+     * H2, HSQLDB, Derby and SQLite are recognised; every other URL, and no URL at all, counts as a
+     * database that keeps its data.
+     */
+    public static boolean isInMemoryUrl(String url) {
+        if (url == null) {
+            return false;
+        }
+        // H2 and Derby take these words in lower case only; HSQLDB accepts "MEM" as well.
+        if (url.startsWith("jdbc:h2:mem:") || url.startsWith("jdbc:derby:memory:")
+                || url.regionMatches(true, 0, HSQLDB_IN_MEMORY, 0, HSQLDB_IN_MEMORY.length())) {
+            return true;
+        }
+        if (!url.startsWith(SQLITE)) {
+            return false;
+        }
+        // SQLite: no file name, the name ":memory:", or a "file:" URI that says so in its parameters.
+        String name = url.substring(SQLITE.length());
+        int parameters = name.indexOf('?');
+        String file = parameters < 0 ? name : name.substring(0, parameters);
+        if (file.isEmpty() || file.equals(":memory:") || file.equals("file::memory:")) {
+            return true;
+        }
+        return file.startsWith("file:") && parameters >= 0
+                && List.of(name.substring(parameters + 1).split("&")).contains("mode=memory");
     }
 
     private static boolean exists(JdbcOperations jdbc, TransactionOperations tx, String table) {

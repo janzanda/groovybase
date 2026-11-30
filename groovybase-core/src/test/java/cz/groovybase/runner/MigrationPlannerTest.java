@@ -14,6 +14,7 @@ import cz.groovybase.changelog.ChangelogEntry;
 import cz.groovybase.runner.PlannedScript.Reason;
 import cz.groovybase.script.MigrationScript;
 import cz.groovybase.script.ScriptCatalog;
+import cz.groovybase.script.ScriptOrder;
 
 class MigrationPlannerTest {
 
@@ -220,5 +221,117 @@ class MigrationPlannerTest {
         assertThat(plan.toRun()).isEmpty();
         assertThat(plan.orphanedEntries()).containsExactly("R:gone", "V:1");
         assertThat(plan.warnings()).isEmpty();
+    }
+
+    @Test
+    void listedOrderIsThePlannedOrder() {
+        MigrationPlan plan = MigrationPlanner.plan(
+                List.of(script("V10__c.groovy", "c"), script("R__refresh.groovy", "r"), script("V1__a.groovy", "a")),
+                ScriptOrder.AS_LISTED, Map.of(), ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("V10__c.groovy", "R__refresh.groovy", "V1__a.groovy");
+        assertThat(plan.toRun()).extracting(PlannedScript::reason).containsOnly(Reason.NEW);
+        assertThat(plan.warnings()).isEmpty();
+    }
+
+    @Test
+    void lowerVersionListedAfterExecutedScriptsIsNotOutOfOrderInListedOrder() {
+        MigrationScript v5 = script("V5__e.groovy", "e");
+        MigrationScript v1 = script("V1__a.groovy", "a");
+
+        MigrationPlan plan = MigrationPlanner.plan(List.of(v5, v1), ScriptOrder.AS_LISTED, changelog(succeeded(v5)),
+                ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("V1__a.groovy");
+        assertThat(plan.warnings()).isEmpty();
+    }
+
+    @Test
+    void newScriptListedBeforeAnExecutedOneRunsWithAWarningInListedOrder() {
+        MigrationScript v1 = script("V1__a.groovy", "a");
+        MigrationScript v9 = script("V9__late.groovy", "late");
+        MigrationScript refresh = script("R__refresh.groovy", "r");
+        MigrationScript v2 = script("V2__b.groovy", "b");
+        MigrationScript v3 = script("V3__c.groovy", "c");
+
+        MigrationPlan plan = MigrationPlanner.plan(List.of(v1, v9, refresh, v2, v3), ScriptOrder.AS_LISTED,
+                changelog(succeeded(v1), succeeded(v2)), ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("V9__late.groovy", "R__refresh.groovy", "V3__c.groovy");
+        assertThat(plan.warnings()).hasSize(2);
+        assertThat(plan.warnings().get(0)).contains("V9__late.groovy").contains("listed before the already executed"
+                + " V2__b.groovy").contains("out of order");
+        assertThat(plan.warnings().get(1)).contains("R__refresh.groovy").contains("V2__b.groovy");
+    }
+
+    @Test
+    void failedLaterScriptDoesNotMakeANewOneOutOfOrderInListedOrder() {
+        MigrationScript v1 = script("V1__a.groovy", "a");
+        MigrationScript v2 = script("V2__b.groovy", "b");
+
+        MigrationPlan plan = MigrationPlanner.plan(List.of(v1, v2), ScriptOrder.AS_LISTED, changelog(failed(v2)),
+                ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("V1__a.groovy", "V2__b.groovy");
+        assertThat(plan.warnings()).isEmpty();
+    }
+
+    @Test
+    void changedRepeatableScriptRunsAgainAtItsPlaceInListedOrder() {
+        MigrationScript before = script("R__refresh.groovy", "r1");
+        MigrationScript after = script("R__refresh.groovy", "r2");
+        MigrationScript v1 = script("V1__a.groovy", "a");
+        MigrationScript v2 = script("V2__b.groovy", "b");
+
+        MigrationPlan plan = MigrationPlanner.plan(List.of(after, v1, v2), ScriptOrder.AS_LISTED,
+                changelog(succeeded(before), succeeded(v1)), ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("R__refresh.groovy", "V2__b.groovy");
+        assertThat(plan.toRun()).extracting(PlannedScript::reason).containsExactly(Reason.CHANGED, Reason.NEW);
+        assertThat(plan.warnings()).isEmpty();
+    }
+
+    @Test
+    void scriptIdentifiedByItsPathRunsOnceAndMustNotChange() {
+        MigrationScript original = MigrationScript.ofPath("1.0/init.groovy", "test:a", "a", false);
+        MigrationScript modified = MigrationScript.ofPath("1.0/init.groovy", "test:a", "a changed", false);
+        MigrationScript sameNameElsewhere = MigrationScript.ofPath("1.1/init.groovy", "test:b", "b", false);
+
+        MigrationPlan unchanged = MigrationPlanner.plan(List.of(original, sameNameElsewhere), ScriptOrder.AS_LISTED,
+                changelog(succeeded(original)), ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(unchanged)).containsExactly("1.1/init.groovy");
+        assertThat(unchanged.upToDate()).isEqualTo(1);
+        assertThat(unchanged.warnings()).isEmpty();
+        assertThatExceptionOfType(ChecksumMismatchException.class)
+                .isThrownBy(() -> MigrationPlanner.plan(List.of(modified), ScriptOrder.AS_LISTED,
+                        changelog(succeeded(original)), ChecksumMismatchPolicy.FAIL))
+                .withMessageContaining("1.0/init.groovy");
+    }
+
+    @Test
+    void repeatableScriptIdentifiedByItsPathRunsAgainWhenChanged() {
+        MigrationScript before = MigrationScript.ofPath("common/refresh.groovy", "test:a", "r1", true);
+        MigrationScript after = MigrationScript.ofPath("common/refresh.groovy", "test:a", "r2", true);
+
+        assertThat(names(MigrationPlanner.plan(List.of(before), ScriptOrder.AS_LISTED, changelog(succeeded(before)),
+                ChecksumMismatchPolicy.FAIL))).isEmpty();
+        MigrationPlan plan = MigrationPlanner.plan(List.of(after), ScriptOrder.AS_LISTED,
+                changelog(succeeded(before)), ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("common/refresh.groovy");
+        assertThat(plan.toRun()).extracting(PlannedScript::reason).containsExactly(Reason.CHANGED);
+    }
+
+    @Test
+    void movedScriptIdentifiedByItsPathIsANewScriptAndLeavesAnOrphanedEntry() {
+        MigrationScript before = MigrationScript.ofPath("1.0/init.groovy", "test:a", "a", false);
+        MigrationScript moved = MigrationScript.ofPath("setup/init.groovy", "test:b", "a", false);
+
+        MigrationPlan plan = MigrationPlanner.plan(List.of(moved), ScriptOrder.AS_LISTED,
+                changelog(succeeded(before)), ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("setup/init.groovy");
+        assertThat(plan.orphanedEntries()).containsExactly("P:1.0/init.groovy");
     }
 }

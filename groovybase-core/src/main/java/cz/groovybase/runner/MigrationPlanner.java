@@ -1,6 +1,7 @@
 package cz.groovybase.runner;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +11,7 @@ import cz.groovybase.changelog.ChangelogEntry;
 import cz.groovybase.changelog.ExecutionStatus;
 import cz.groovybase.runner.PlannedScript.Reason;
 import cz.groovybase.script.MigrationScript;
+import cz.groovybase.script.ScriptOrder;
 import cz.groovybase.script.ScriptType;
 import cz.groovybase.script.ScriptVersion;
 
@@ -30,6 +32,8 @@ public final class MigrationPlanner {
     }
 
     /**
+     * Plans scripts that are ordered by version.
+     *
      * @param scripts   scripts in execution order
      * @param changelog changelog entries keyed by script identity
      * @param policy    handling of changed versioned scripts
@@ -37,12 +41,26 @@ public final class MigrationPlanner {
      */
     public static MigrationPlan plan(List<MigrationScript> scripts, Map<String, ChangelogEntry> changelog,
             ChecksumMismatchPolicy policy) {
+        return plan(scripts, ScriptOrder.BY_VERSION, changelog, policy);
+    }
+
+    /**
+     * @param scripts   scripts in execution order
+     * @param order     what that order is based on; it decides what counts as a script executed out of order
+     * @param changelog changelog entries keyed by script identity
+     * @param policy    handling of changed versioned scripts
+     * @throws ChecksumMismatchException if a versioned script changed and the policy is {@code FAIL}
+     */
+    public static MigrationPlan plan(List<MigrationScript> scripts, ScriptOrder order,
+            Map<String, ChangelogEntry> changelog, ChecksumMismatchPolicy policy) {
         List<PlannedScript> toRun = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         List<String> mismatches = new ArrayList<>();
         Set<String> known = new HashSet<>();
         int upToDate = 0;
-        HighestVersion highest = highestSuccessfulVersion(changelog);
+        HighestVersion highest = order == ScriptOrder.BY_VERSION ? highestSuccessfulVersion(changelog) : null;
+        Map<String, String> executedLater = order == ScriptOrder.AS_LISTED ? executedLater(scripts, changelog)
+                : Map.of();
 
         for (MigrationScript script : scripts) {
             known.add(script.id());
@@ -52,6 +70,10 @@ public final class MigrationPlanner {
                         && script.version().compareTo(highest.version()) < 0) {
                     warnings.add("Script " + script.fileName() + " has a lower version than the already executed "
                             + highest.fileName() + "; it is executed out of order");
+                }
+                if (executedLater.containsKey(script.id())) {
+                    warnings.add("Script " + script.fileName() + " is listed before the already executed "
+                            + executedLater.get(script.id()) + "; it is executed out of order");
                 }
                 toRun.add(new PlannedScript(script, Reason.NEW));
             }
@@ -85,6 +107,27 @@ public final class MigrationPlanner {
 
         List<String> orphaned = changelog.keySet().stream().filter(id -> !known.contains(id)).sorted().toList();
         return new MigrationPlan(List.copyOf(toRun), upToDate, List.copyOf(warnings), orphaned);
+    }
+
+    /**
+     * For every script that is listed before a successfully executed one: the file name of the nearest
+     * such script after it.
+     */
+    private static Map<String, String> executedLater(List<MigrationScript> scripts,
+            Map<String, ChangelogEntry> changelog) {
+        Map<String, String> result = new HashMap<>();
+        String nearest = null;
+        for (int i = scripts.size() - 1; i >= 0; i--) {
+            MigrationScript script = scripts.get(i);
+            if (nearest != null) {
+                result.put(script.id(), nearest);
+            }
+            ChangelogEntry entry = changelog.get(script.id());
+            if (entry != null && entry.status() == ExecutionStatus.SUCCESS) {
+                nearest = script.fileName();
+            }
+        }
+        return result;
     }
 
     private static HighestVersion highestSuccessfulVersion(Map<String, ChangelogEntry> changelog) {
