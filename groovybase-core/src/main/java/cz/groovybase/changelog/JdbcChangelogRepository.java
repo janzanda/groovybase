@@ -43,6 +43,8 @@ public class JdbcChangelogRepository implements ChangelogRepository {
 
     private final boolean joinsScriptTransaction;
 
+    private volatile DatabasePlatform platform;
+
     /** A changelog in the database the scripts' transactions run on. */
     public JdbcChangelogRepository(DataSource dataSource, String table) {
         this(dataSource, table, true);
@@ -128,7 +130,7 @@ public class JdbcChangelogRepository implements ChangelogRepository {
     public void record(ChangelogEntry entry) {
         Object[] values = { entry.type().name(), entry.version(), entry.description(), entry.fileName(),
                 entry.checksum(), entry.status().name(), Timestamp.from(entry.executedAt()), entry.durationMs(),
-                entry.errorMessage(), entry.executedBy(), entry.scriptId() };
+                errorMessage(entry), entry.executedBy(), entry.scriptId() };
         int[] types = { Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR,
                 Types.TIMESTAMP, Types.BIGINT, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR };
         int updated = this.jdbc.update("UPDATE " + this.table + " SET SCRIPT_TYPE = ?, SCRIPT_VERSION = ?,"
@@ -140,6 +142,20 @@ public class JdbcChangelogRepository implements ChangelogRepository {
                     + " CHECKSUM, STATUS, EXECUTED_AT, DURATION_MS, ERROR_MESSAGE, EXECUTED_BY, SCRIPT_ID,"
                     + " EXEC_COUNT) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", values, types);
         }
+    }
+
+    /** The error message as the column of this database holds it, see {@link DatabasePlatform#maxVarcharBytes()}. */
+    private String errorMessage(ChangelogEntry entry) {
+        if (entry.errorMessage() == null) {
+            return null;
+        }
+        DatabasePlatform detected = this.platform;
+        if (detected == null) {
+            detected = DatabasePlatform.detect(this.jdbc);
+            this.platform = detected;
+        }
+        int maxBytes = detected.maxVarcharBytes();
+        return maxBytes > 0 ? JdbcTables.truncateUtf8(entry.errorMessage(), maxBytes) : entry.errorMessage();
     }
 
     @Override

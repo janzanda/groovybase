@@ -179,6 +179,17 @@ abstract class AbstractJdbcChangelogRepositoryTest {
     }
 
     @Test
+    void longErrorMessageOfCharactersThatTakeThreeBytesIsStoredWithTheSameNumberOfCharacters() {
+        String message = "\u20AC".repeat(5000);
+
+        this.repository
+                .recordInNewTransaction(ChangelogEntry.failure(script("V4__e.groovy", "x"), NOW, 1, message, "host"));
+
+        String stored = this.repository.findAll().get("V:4").errorMessage();
+        assertThat(stored).isEqualTo("\u20AC".repeat(ChangelogEntry.MAX_ERROR_LENGTH - 3) + "...");
+    }
+
+    @Test
     void missingErrorMessageIsStillRecordedAsFailure() {
         this.repository
                 .recordInNewTransaction(ChangelogEntry.failure(script("V5__e.groovy", "x"), NOW, 1, null, "host"));

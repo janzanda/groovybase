@@ -28,6 +28,9 @@ public record ChangelogEntry(String scriptId, ScriptType type, String version, S
     /** Longest error message stored; longer messages are cut. */
     public static final int MAX_ERROR_LENGTH = 2000;
 
+    /** Length an error message is cut to for a store that refused the entry with the longer one. */
+    public static final int SHORT_ERROR_LENGTH = 500;
+
     public static ChangelogEntry success(MigrationScript script, Instant executedAt, long durationMs,
             String executedBy) {
         return of(script, ExecutionStatus.SUCCESS, executedAt, durationMs, null, executedBy);
@@ -47,5 +50,22 @@ public record ChangelogEntry(String scriptId, ScriptType type, String version, S
         return new ChangelogEntry(script.id(), script.type(),
                 script.version() != null ? script.version().raw() : null, script.description(), script.fileName(),
                 script.checksum(), status, executedAt, durationMs, errorMessage, executedBy, 1);
+    }
+
+    /**
+     * This entry with its error message cut to {@link #SHORT_ERROR_LENGTH} characters, or this entry
+     * itself if the message is not longer than that. 500 characters take at most 1500 bytes in UTF-8.
+     */
+    public ChangelogEntry withShortErrorMessage() {
+        if (this.errorMessage == null || this.errorMessage.length() <= SHORT_ERROR_LENGTH) {
+            return this;
+        }
+        int end = SHORT_ERROR_LENGTH - 3;
+        if (Character.isHighSurrogate(this.errorMessage.charAt(end - 1))) {
+            end--;
+        }
+        return new ChangelogEntry(this.scriptId, this.type, this.version, this.description, this.fileName,
+                this.checksum, this.status, this.executedAt, this.durationMs,
+                this.errorMessage.substring(0, end) + "...", this.executedBy, this.execCount);
     }
 }

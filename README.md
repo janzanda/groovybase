@@ -632,7 +632,7 @@ per script with the same information):
 | `CHECKSUM` | SHA-256 of the normalized content that was executed |
 | `STATUS` | `SUCCESS` or `FAILED` |
 | `EXECUTED_AT`, `DURATION_MS` | Start and duration of the last execution |
-| `ERROR_MESSAGE` | Error of a failed execution (at most 2000 characters) |
+| `ERROR_MESSAGE` | Error of a failed execution: at most 2000 characters, on Oracle also at most 4000 bytes. If the store does not accept the record with that message, it is written with the message cut to 500 characters instead |
 | `EXECUTED_BY` | Host name and instance id |
 | `EXEC_COUNT` | Number of executions so far, including failed ones |
 
@@ -859,8 +859,8 @@ uses. groovybase recognises the database from the JDBC metadata.
 | MariaDB | `schema-mariadb.sql` | Tested: changelog and lock (MariaDB 11.8) |
 | HSQLDB | `schema-hsqldb.sql` | Tested: changelog and lock |
 | SQLite | `schema-sqlite.sql` | Tested: changelog and lock, and as the local store |
-| Oracle Database | `schema-oracle.sql` | Not in the test suite. The statements were checked by hand on Oracle 19c against tables with these numeric and timestamp types; the script itself was written from the documentation |
-| Microsoft SQL Server | `schema-sqlserver.sql` | Not in the test suite. The statements were checked by hand on SQL Server 2022 against tables with these numeric and timestamp types; the script itself was written from the documentation |
+| Oracle Database | `schema-oracle.sql` | Not in the test suite. Checked by hand with whole applications on Oracle 19c: groovybase created the tables with these types, executed and recorded scripts, and recorded and retried a failed one. The script file itself has not been run |
+| Microsoft SQL Server | `schema-sqlserver.sql` | Not in the test suite. Checked by hand with whole applications on SQL Server 2022: groovybase created the tables with these types, executed and recorded scripts, and recorded and retried a failed one. The script file itself has not been run. Needs SQL Server 2016 or later |
 | IBM Db2 | `schema-db2.sql` | Not tested; written from the documentation |
 | any other | `schema-generic.sql` | Standard SQL types (`VARCHAR`, `TIMESTAMP`, `BIGINT`, `INTEGER`) |
 

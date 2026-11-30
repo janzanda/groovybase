@@ -40,6 +40,7 @@ import cz.groovybase.script.ScriptCatalog;
 import cz.groovybase.script.ScriptOrder;
 import cz.groovybase.script.ScriptType;
 import cz.groovybase.script.ScriptValidationException;
+import cz.groovybase.testsupport.CapturedLog;
 import cz.groovybase.testsupport.TestDatabases;
 
 @Timeout(60)
@@ -288,6 +289,72 @@ class GroovyBaseRunnerTest {
         assertThat(this.stateHolder.get().failedScript()).isEqualTo("V2__b.groovy");
         assertThat(this.stateHolder.get().failureKind()).isEqualTo(FailureKind.SCRIPT);
         assertThat(this.jdbc.queryForObject("SELECT LOCKED_BY FROM " + LOCK, String.class)).isNull();
+    }
+
+    /** Counts the attempts to record a failure, in a changelog whose error column is narrower than usual. */
+    private AtomicInteger changelogWithErrorColumnOf(int length) {
+        AtomicInteger failuresRecorded = new AtomicInteger();
+        this.changelog = new JdbcChangelogRepository(this.dataSource, CHANGELOG) {
+
+            @Override
+            public void recordInNewTransaction(ChangelogEntry entry) {
+                failuresRecorded.incrementAndGet();
+                super.recordInNewTransaction(entry);
+            }
+        };
+        this.changelog.ensureTable();
+        this.jdbc.execute(
+                "ALTER TABLE " + CHANGELOG + " ALTER COLUMN ERROR_MESSAGE SET DATA TYPE VARCHAR(" + length + ")");
+        return failuresRecorded;
+    }
+
+    @Test
+    void failureWhoseMessageTheChangelogRefusesIsRecordedWithAShortMessage() {
+        AtomicInteger attempts = changelogWithErrorColumnOf(600);
+        MigrationScript broken = script("V1__a.groovy", "throw new IllegalStateException('x' * 1500)");
+
+        try (CapturedLog log = new CapturedLog(GroovyBaseRunner.class)) {
+            MigrationResult result = runner(broken).run();
+
+            assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
+            assertThat(result.error()).isInstanceOf(IllegalStateException.class);
+            assertThat(attempts).hasValue(2);
+            ChangelogEntry entry = this.changelog.findAll().get("V:1");
+            assertThat(entry.status()).isEqualTo(ExecutionStatus.FAILED);
+            assertThat(entry.execCount()).isEqualTo(1);
+            assertThat(entry.errorMessage()).hasSize(ChangelogEntry.SHORT_ERROR_LENGTH)
+                    .startsWith("java.lang.IllegalStateException: xxx").endsWith("x...");
+            assertThat(log.warningsAbout("V1__a.groovy")).singleElement().asString()
+                    .contains("cut to 500 characters");
+        }
+        assertThat(this.jdbc.queryForObject("SELECT LOCKED_BY FROM " + LOCK, String.class)).isNull();
+    }
+
+    @Test
+    void failureThatCannotBeRecordedEvenWithAShortMessageStillEndsTheRunWithTheErrorOfTheScript() {
+        AtomicInteger attempts = changelogWithErrorColumnOf(100);
+        MigrationScript broken = script("V1__a.groovy", "throw new IllegalStateException('x' * 1500)");
+
+        MigrationResult result = runner(broken).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
+        assertThat(result.failedScript()).isEqualTo("V1__a.groovy");
+        assertThat(result.error()).isInstanceOf(IllegalStateException.class);
+        assertThat(attempts).hasValue(2);
+        assertThat(this.changelog.findAll()).isEmpty();
+        assertThat(this.jdbc.queryForObject("SELECT LOCKED_BY FROM " + LOCK, String.class)).isNull();
+    }
+
+    @Test
+    void recordOfAFailureWithAShortMessageIsNotTriedASecondTime() {
+        AtomicInteger attempts = changelogWithErrorColumnOf(20);
+        MigrationScript broken = script("V1__a.groovy", "throw new IllegalStateException('role ADMIN is missing')");
+
+        MigrationResult result = runner(broken).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.SCRIPT);
+        assertThat(attempts).hasValue(1);
+        assertThat(this.changelog.findAll()).isEmpty();
     }
 
     @Test

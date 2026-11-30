@@ -39,11 +39,21 @@ public enum DatabasePlatform {
     SQLITE("sqlite", "SQLite", true, "VARCHAR(%d)", "TIMESTAMP", "BIGINT", "INTEGER",
             "SELECT CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)"),
 
-    /** Oracle has no {@code BIGINT}; lengths are given in characters, not in bytes. */
-    ORACLE("oracle", "Oracle Database", false, "VARCHAR2(%d CHAR)", "TIMESTAMP(6)", "NUMBER(38)", "NUMBER(38)", null),
+    /**
+     * Oracle has no {@code BIGINT}; lengths are given in characters, not in bytes. The current time is
+     * computed in UTC by the database, in whole seconds, so that it does not depend on the time zone
+     * of the session or of the JVM.
+     */
+    ORACLE("oracle", "Oracle Database", false, "VARCHAR2(%d CHAR)", "TIMESTAMP(6)", "NUMBER(38)", "NUMBER(38)",
+            "SELECT ROUND((CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400000) FROM DUAL"),
 
-    /** {@code TIMESTAMP} is a row version in SQL Server, not a point in time. */
-    SQLSERVER("sqlserver", "Microsoft SQL Server", false, "NVARCHAR(%d)", "DATETIME2", "BIGINT", "INT", null),
+    /**
+     * {@code TIMESTAMP} is a row version in SQL Server, not a point in time. {@code CURRENT_TIMESTAMP}
+     * is a {@code datetime} in the local time of the server without a time zone, hence the function,
+     * which is in UTC ({@code DATEDIFF_BIG} needs SQL Server 2016 or later).
+     */
+    SQLSERVER("sqlserver", "Microsoft SQL Server", false, "NVARCHAR(%d)", "DATETIME2", "BIGINT", "INT",
+            "SELECT DATEDIFF_BIG(ms, '1970-01-01', SYSUTCDATETIME())"),
 
     DB2("db2", "IBM Db2", false, "VARCHAR(%d)", "TIMESTAMP", "BIGINT", "INTEGER", null);
 
@@ -111,6 +121,16 @@ public enum DatabasePlatform {
     /** Type of a column that holds a Java {@code int}. */
     public String integer() {
         return this.integer;
+    }
+
+    /**
+     * The most bytes a text column of this database holds whatever its declared length, or 0 if the
+     * declared length is the only limit. A {@code VARCHAR2} column of Oracle holds 4000 bytes (with
+     * {@code MAX_STRING_SIZE=STANDARD}, the default), also when its length is declared in characters:
+     * 2000 characters of three bytes each do not fit a {@code VARCHAR2(2000 CHAR)} column.
+     */
+    public int maxVarcharBytes() {
+        return this == ORACLE ? 4000 : 0;
     }
 
     /**

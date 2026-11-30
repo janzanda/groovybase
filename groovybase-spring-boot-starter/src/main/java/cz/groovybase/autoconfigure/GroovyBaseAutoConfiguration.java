@@ -221,7 +221,7 @@ public class GroovyBaseAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    GroovyBaseTrigger groovyBaseTrigger(GroovyBaseRunner runner, GroovyBaseProperties properties,
+    GroovyBaseTrigger groovyBaseTrigger(ObjectProvider<GroovyBaseRunner> runner, GroovyBaseProperties properties,
             ReadinessGate readinessGate, ExitHandler exitHandler, ApplicationContext context) {
         Class<?> triggerEventType;
         try {

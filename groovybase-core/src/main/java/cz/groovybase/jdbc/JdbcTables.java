@@ -34,6 +34,8 @@ public final class JdbcTables {
 
     private static final String SQLITE = "jdbc:sqlite:";
 
+    private static final String ELLIPSIS = "...";
+
     private JdbcTables() {
     }
 
@@ -86,6 +88,45 @@ public final class JdbcTables {
             }
             log.debug("Table {} was created concurrently by another instance", table);
         }
+    }
+
+    /**
+     * Cuts a text so that it takes at most {@code maxBytes} bytes in UTF-8. A text that had to be cut
+     * ends with three dots; no character is cut in half.
+     */
+    public static String truncateUtf8(String text, int maxBytes) {
+        if (text == null || utf8Length(text) <= maxBytes) {
+            return text;
+        }
+        int end = 0;
+        int bytes = ELLIPSIS.length();
+        while (end < text.length()) {
+            int codePoint = text.codePointAt(end);
+            bytes += utf8Length(codePoint);
+            if (bytes > maxBytes) {
+                break;
+            }
+            end += Character.charCount(codePoint);
+        }
+        return text.substring(0, end) + ELLIPSIS;
+    }
+
+    private static int utf8Length(String text) {
+        int bytes = 0;
+        for (int index = 0; index < text.length(); index += Character.charCount(text.codePointAt(index))) {
+            bytes += utf8Length(text.codePointAt(index));
+        }
+        return bytes;
+    }
+
+    private static int utf8Length(int codePoint) {
+        if (codePoint < 0x80) {
+            return 1;
+        }
+        if (codePoint < 0x800) {
+            return 2;
+        }
+        return codePoint < 0x10000 ? 3 : 4;
     }
 
     /**

@@ -231,15 +231,37 @@ public class GroovyBaseRunner {
             Throwable cause = ex instanceof ScriptExecutionException && ex.getCause() != null ? ex.getCause() : ex;
             long duration = elapsedMillis(started);
             log.error("Script {} failed after {} ms", script.fileName(), duration, cause);
+            ChangelogEntry failure = ChangelogEntry.failure(script, startedAt, duration, describe(cause),
+                    this.settings.instanceId());
             try {
-                this.changelog.recordInNewTransaction(ChangelogEntry.failure(script, startedAt, duration,
-                        describe(cause), this.settings.instanceId()));
+                this.changelog.recordInNewTransaction(failure);
             }
-            catch (RuntimeException recordFailure) {
-                log.error("Could not record the failure of {} in the changelog", script.fileName(), recordFailure);
+            catch (RuntimeException refused) {
+                recordWithShortMessage(failure, refused);
             }
             throw new ScriptFailure(cause);
         }
+    }
+
+    /**
+     * Second attempt to record a failure the changelog did not accept. The error message is the one
+     * value of a record whose size the failed script decides, so it is the one thing to make smaller.
+     */
+    private void recordWithShortMessage(ChangelogEntry failure, RuntimeException refused) {
+        ChangelogEntry shortened = failure.withShortErrorMessage();
+        if (shortened != failure) {
+            try {
+                this.changelog.recordInNewTransaction(shortened);
+                log.warn("The changelog did not accept the record of the failure of {} with the whole error message"
+                        + " ({}). It is recorded with the message cut to {} characters.", failure.fileName(),
+                        refused.toString(), ChangelogEntry.SHORT_ERROR_LENGTH);
+                return;
+            }
+            catch (RuntimeException refusedAgain) {
+                refused.addSuppressed(refusedAgain);
+            }
+        }
+        log.error("Could not record the failure of {} in the changelog", failure.fileName(), refused);
     }
 
     private static void invoke(ScriptExecutor executor, MigrationScript script, Map<String, Object> bindings) {

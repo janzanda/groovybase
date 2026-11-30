@@ -142,8 +142,7 @@ public class GroovyBaseProperties {
     /**
      * Dependencies that must be available before the scripts run.
      */
-    @Valid
-    private List<Dependency> dependencies = new ArrayList<>();
+    private List<@Valid Dependency> dependencies = new ArrayList<>();
 
     /**
      * Total time to wait for all dependencies.

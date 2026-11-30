@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEvent;
@@ -26,7 +27,7 @@ public class GroovyBaseTrigger implements GenericApplicationListener {
 
     private static final Logger log = LoggerFactory.getLogger(GroovyBaseTrigger.class);
 
-    private final GroovyBaseRunner runner;
+    private final ObjectProvider<GroovyBaseRunner> runner;
 
     private final GroovyBaseMode mode;
 
@@ -44,8 +45,14 @@ public class GroovyBaseTrigger implements GenericApplicationListener {
 
     private final AtomicBoolean triggered = new AtomicBoolean();
 
-    public GroovyBaseTrigger(GroovyBaseRunner runner, GroovyBaseProperties properties, Class<?> triggerEventType,
-            ReadinessGate readinessGate, ExitHandler exitHandler, ApplicationContext context) {
+    /**
+     * @param runner looked up when the trigger event arrives, not when this listener is created: Spring
+     *               creates listeners for the first event the application publishes, and the runner
+     *               brings the data source and the transaction manager with it
+     */
+    public GroovyBaseTrigger(ObjectProvider<GroovyBaseRunner> runner, GroovyBaseProperties properties,
+            Class<?> triggerEventType, ReadinessGate readinessGate, ExitHandler exitHandler,
+            ApplicationContext context) {
         this.runner = runner;
         this.mode = properties.getMode();
         this.blockReadiness = properties.isBlockReadiness();
@@ -79,31 +86,32 @@ public class GroovyBaseTrigger implements GenericApplicationListener {
         if (!this.triggered.compareAndSet(false, true)) {
             return;
         }
+        GroovyBaseRunner runner = this.runner.getObject();
         if (this.mode == GroovyBaseMode.RUN_ONCE) {
-            runOnce();
+            runOnce(runner);
         }
         else if (this.blockReadiness) {
-            runInApplication();
+            runInApplication(runner);
         }
         else {
-            Thread thread = new Thread(this::runInApplication, "groovybase-runner");
+            Thread thread = new Thread(() -> runInApplication(runner), "groovybase-runner");
             thread.setDaemon(true);
             thread.start();
         }
     }
 
-    private void runOnce() {
+    private void runOnce(GroovyBaseRunner runner) {
         log.info("groovybase mode is run-once: running the scripts and exiting");
-        MigrationResult result = this.runner.run();
+        MigrationResult result = runner.run();
         int exitCode = ExitCodes.of(result);
         log.info("groovybase run-once finished with exit code {}", exitCode);
         this.exitHandler.exit(exitCode);
     }
 
-    private void runInApplication() {
+    private void runInApplication(GroovyBaseRunner runner) {
         MigrationResult result;
         try {
-            result = this.runner.run();
+            result = runner.run();
         }
         catch (RuntimeException ex) {
             log.error("groovybase could not be started", ex);

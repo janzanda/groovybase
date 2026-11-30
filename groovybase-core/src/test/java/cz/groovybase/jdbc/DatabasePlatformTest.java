@@ -62,4 +62,24 @@ class DatabasePlatformTest {
     private static DatabasePlatform detect(DataSource dataSource) {
         return DatabasePlatform.detect(new JdbcTemplate(dataSource));
     }
+
+    /**
+     * The suite does not run against these two databases, so the statements are at least kept from
+     * changing unnoticed.
+     */
+    @Test
+    void oracleAndSqlServerReadTheTimeOfTheLockWithAQueryInUtc() {
+        assertThat(DatabasePlatform.ORACLE.currentTimeMillisQuery()).isEqualTo(
+                "SELECT ROUND((CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400000) FROM DUAL");
+        assertThat(DatabasePlatform.SQLSERVER.currentTimeMillisQuery())
+                .isEqualTo("SELECT DATEDIFF_BIG(ms, '1970-01-01', SYSUTCDATETIME())");
+    }
+
+    @Test
+    void onlyOracleLimitsTheBytesOfATextColumn() {
+        for (DatabasePlatform platform : DatabasePlatform.values()) {
+            assertThat(platform.maxVarcharBytes()).as(platform.name())
+                    .isEqualTo(platform == DatabasePlatform.ORACLE ? 4000 : 0);
+        }
+    }
 }

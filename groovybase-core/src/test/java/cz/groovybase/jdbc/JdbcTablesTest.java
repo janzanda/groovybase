@@ -2,6 +2,7 @@ package cz.groovybase.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -35,5 +36,34 @@ class JdbcTablesTest {
             assertThat(JdbcTables.isInMemoryUrl(url)).as(url).isFalse();
         }
         assertThat(JdbcTables.isInMemoryUrl(null)).isFalse();
+    }
+
+    @Test
+    void textThatFitsTheBytesIsLeftAsItIs() {
+        String twoBytesEach = "\u0159".repeat(2000);
+
+        assertThat(JdbcTables.truncateUtf8(twoBytesEach, 4000)).isSameAs(twoBytesEach);
+        assertThat(JdbcTables.truncateUtf8("", 4000)).isEmpty();
+        assertThat(JdbcTables.truncateUtf8(null, 4000)).isNull();
+    }
+
+    @Test
+    void textIsCutToTheGivenNumberOfUtf8Bytes() {
+        String threeBytesEach = "\u20AC".repeat(2000);
+
+        String cut = JdbcTables.truncateUtf8(threeBytesEach, 4000);
+
+        assertThat(cut).isEqualTo("\u20AC".repeat(1332) + "...");
+        assertThat(cut.getBytes(StandardCharsets.UTF_8)).hasSize(3999);
+    }
+
+    @Test
+    void cutDoesNotSplitACharacterOfFourBytes() {
+        String fourBytesEach = "\uD83D\uDE00".repeat(1001);
+
+        String cut = JdbcTables.truncateUtf8("a" + fourBytesEach, 4000);
+
+        assertThat(cut).isEqualTo("a" + "\uD83D\uDE00".repeat(999) + "...");
+        assertThat(cut.getBytes(StandardCharsets.UTF_8)).hasSize(4000);
     }
 }

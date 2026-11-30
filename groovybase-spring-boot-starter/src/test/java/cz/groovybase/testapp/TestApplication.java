@@ -1,22 +1,38 @@
 package cz.groovybase.testapp;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.sql.DataSource;
 
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import cz.groovybase.autoconfigure.ExitHandler;
+import cz.groovybase.autoconfigure.GroovyBaseScriptSupport;
+import cz.groovybase.autoconfigure.GroovyBaseTrigger;
+import cz.groovybase.changelog.ChangelogRepository;
 import cz.groovybase.dependency.DependencyCheck;
 import cz.groovybase.dependency.DependencyStatus;
+import cz.groovybase.dependency.DependencyWaiter;
 import cz.groovybase.dependency.RetryPolicy;
+import cz.groovybase.engine.ScriptBindingsFactory;
+import cz.groovybase.engine.ScriptExecutor;
+import cz.groovybase.lock.MigrationLock;
+import cz.groovybase.runner.GroovyBaseRunner;
+import cz.groovybase.runner.MigrationResult;
 import cz.groovybase.runner.MigrationStateHolder;
+import cz.groovybase.runner.RunnerSettings;
+import cz.groovybase.script.ScriptCatalog;
 
 /**
  * A minimal application that uses the starter the way a real one would: nothing but the dependency
@@ -51,6 +67,53 @@ public class TestApplication {
             String instance = environment.getProperty("test.instance", "default");
             hooks.expose("context:" + instance, context);
             stateHolder.ifAvailable(holder -> hooks.expose("state:" + instance, holder));
+        };
+    }
+
+    /**
+     * Publishes an event while the application context is still being built and tells the test which
+     * beans existed right after it ({@code test.early-event=true}). Declared in the application, so it
+     * is created before the beans of the auto-configurations.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "test.early-event", havingValue = "true")
+    InitializingBean earlyEventPublisher(Environment environment, ConfigurableApplicationContext context) {
+        return () -> {
+            context.publishEvent("an event published while the context is being built");
+            TestHooks hooks = TestHooks.forId(environment.getProperty("test.id", "none"));
+            ConfigurableListableBeanFactory beans = context.getBeanFactory();
+            Map<String, Class<?>> types = Map.of("trigger", GroovyBaseTrigger.class, "runner", GroovyBaseRunner.class,
+                    "script support", GroovyBaseScriptSupport.class, "transaction manager",
+                    PlatformTransactionManager.class, "data source", DataSource.class);
+            types.forEach((label, type) -> {
+                boolean created = false;
+                for (String name : beans.getBeanNamesForType(type, true, false)) {
+                    created |= beans.containsSingleton(name);
+                }
+                hooks.record(label + " created=" + created);
+            });
+        };
+    }
+
+    /**
+     * A runner of the application's own that wraps the run, in place of the one of the
+     * auto-configuration ({@code test.custom-runner=true}).
+     */
+    @Bean
+    @ConditionalOnProperty(name = "test.custom-runner", havingValue = "true")
+    GroovyBaseRunner customRunner(ScriptCatalog catalog, ChangelogRepository changelog, MigrationLock lock,
+            DependencyWaiter dependencies, ObjectProvider<ScriptExecutor> executors,
+            ScriptBindingsFactory bindingsFactory, GroovyBaseScriptSupport support, RunnerSettings settings,
+            MigrationStateHolder stateHolder, Environment environment) {
+        TestHooks hooks = TestHooks.forId(environment.getProperty("test.id", "none"));
+        return new GroovyBaseRunner(catalog, changelog, lock, dependencies, executors.orderedStream().toList(),
+                bindingsFactory, support.transactionTemplate(), settings, stateHolder) {
+
+            @Override
+            public MigrationResult run() {
+                hooks.record("run of the custom runner");
+                return super.run();
+            }
         };
     }
 
