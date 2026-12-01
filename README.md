@@ -8,6 +8,7 @@ during a database migration.
 - [Concept](#concept)
 - [How it works](#how-it-works)
 - [Getting started](#getting-started)
+  - [Spring Boot 3 and Spring Boot 4](#spring-boot-3-and-spring-boot-4)
 - [Tutorial: adding groovybase to an application](#tutorial-adding-groovybase-to-an-application)
 - [Liquibase and Flyway](#liquibase-and-flyway)
 - [Scripts](#scripts)
@@ -112,9 +113,10 @@ see [Where the changelog is kept](#where-the-changelog-is-kept).
 
 ## Getting started
 
-Requirements: Java 21 and Spring Boot 4.1. The changelog is normally kept in the application's database
-(any JDBC `DataSource`); applications without one can use MongoDB or a local file, see
-[Where the changelog is kept](#where-the-changelog-is-kept).
+Requirements: Java 21 and Spring Boot 4. This is the groovybase line for Spring Boot 4, version 4.x;
+for Spring Boot 3 use version 3.x, see [Spring Boot 3 and Spring Boot 4](#spring-boot-3-and-spring-boot-4).
+The changelog is normally kept in the application's database (any JDBC `DataSource`); applications
+without one can use MongoDB or a local file, see [Where the changelog is kept](#where-the-changelog-is-kept).
 
 groovybase is not on Maven Central yet. Until the first release, build it from the sources and install
 it into your local Maven repository, see [Building](#building).
@@ -123,7 +125,7 @@ it into your local Maven repository, see [Building](#building).
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-spring-boot-starter</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>4.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -159,6 +161,21 @@ A complete, tested sample (a bean lookup plus writes through `jdbc`) is in
 The [tutorial](#tutorial-adding-groovybase-to-an-application) below goes through the first scripts of
 an application step by step.
 
+### Spring Boot 3 and Spring Boot 4
+
+groovybase is built in two lines with the same artifacts and the same features. The major version of
+groovybase is the generation of Spring Boot it is built for:
+
+| groovybase | Spring Boot | Java | Built from | Compiled and tested against |
+|---|---|---|---|---|
+| 4.x | 4 | 21 or later | branch `main` | Spring Boot 4.1.3 |
+| 3.x | 3 | 17 or later | branch `spring-boot-3` | Spring Boot 3.5.16 |
+
+Use the version that matches your Spring Boot: each line is compiled against its own generation, and
+the other combinations are not tested. This README describes the line for Spring Boot 4; the README
+on the branch `spring-boot-3` describes the line for Spring Boot 3, including the one point in which
+it behaves differently (H2 as the local store).
+
 ## Tutorial: adding groovybase to an application
 
 This walk-through adds groovybase to an existing Spring Boot application. The example application uses
@@ -172,7 +189,7 @@ produced by running exactly these steps (Spring Boot 4.1.3, PostgreSQL 17); time
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-spring-boot-starter</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>4.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -924,7 +941,7 @@ to the starter:
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-mongodb</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>4.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
