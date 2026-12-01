@@ -163,14 +163,15 @@ an application step by step.
 
 ### Spring Boot 3 and Spring Boot 4
 
-groovybase is built in two lines with the same artifacts and the same features:
+groovybase is built in two lines with the same artifacts and the same features. The major version of
+groovybase is the generation of Spring Boot it is built for:
 
 | groovybase | Spring Boot | Java | Built from | Compiled and tested against |
 |---|---|---|---|---|
 | 3.x | 3 | 17 or later | branch `spring-boot-3` | Spring Boot 3.5.16 |
-| the line on `main` (now 0.1.0-SNAPSHOT) | 4 | 21 or later | branch `main` | Spring Boot 4.1.3 |
+| 4.x | 4 | 21 or later | branch `main` | Spring Boot 4.1.3 |
 
-Use the line that matches your Spring Boot: each line is compiled against its own generation, and
+Use the version that matches your Spring Boot: each line is compiled against its own generation, and
 the other combinations are not tested. The two lines differ where Spring Boot does, and in one point
 that concerns the local store:
 
