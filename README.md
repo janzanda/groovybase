@@ -8,6 +8,7 @@ during a database migration.
 - [Concept](#concept)
 - [How it works](#how-it-works)
 - [Getting started](#getting-started)
+  - [Spring Boot 3 and Spring Boot 4](#spring-boot-3-and-spring-boot-4)
 - [Tutorial: adding groovybase to an application](#tutorial-adding-groovybase-to-an-application)
 - [Liquibase and Flyway](#liquibase-and-flyway)
 - [Scripts](#scripts)
@@ -112,9 +113,10 @@ see [Where the changelog is kept](#where-the-changelog-is-kept).
 
 ## Getting started
 
-Requirements: Java 21 and Spring Boot 4.1. The changelog is normally kept in the application's database
-(any JDBC `DataSource`); applications without one can use MongoDB or a local file, see
-[Where the changelog is kept](#where-the-changelog-is-kept).
+Requirements: Java 17 and Spring Boot 3. This is the groovybase line for Spring Boot 3, version 3.x,
+built from the branch `spring-boot-3`; see [Spring Boot 3 and Spring Boot 4](#spring-boot-3-and-spring-boot-4).
+The changelog is normally kept in the application's database (any JDBC `DataSource`); applications
+without one can use MongoDB or a local file, see [Where the changelog is kept](#where-the-changelog-is-kept).
 
 groovybase is not on Maven Central yet. Until the first release, build it from the sources and install
 it into your local Maven repository, see [Building](#building).
@@ -123,7 +125,7 @@ it into your local Maven repository, see [Building](#building).
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-spring-boot-starter</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>3.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -159,12 +161,34 @@ A complete, tested sample (a bean lookup plus writes through `jdbc`) is in
 The [tutorial](#tutorial-adding-groovybase-to-an-application) below goes through the first scripts of
 an application step by step.
 
+### Spring Boot 3 and Spring Boot 4
+
+groovybase is built in two lines with the same artifacts and the same features:
+
+| groovybase | Spring Boot | Java | Built from | Compiled and tested against |
+|---|---|---|---|---|
+| 3.x | 3 | 17 or later | branch `spring-boot-3` | Spring Boot 3.5.16 |
+| the line on `main` (now 0.1.0-SNAPSHOT) | 4 | 21 or later | branch `main` | Spring Boot 4.1.3 |
+
+Use the line that matches your Spring Boot: each line is compiled against its own generation, and
+the other combinations are not tested. The two lines differ where Spring Boot does, and in one point
+that concerns the local store:
+
+- **H2 for the local store.** Spring Boot 3 configures an in-memory database for an application that
+  has H2 and Spring JDBC on its class path and no `spring.datasource.url`, and groovybase brings
+  Spring JDBC. An application that adds H2 only for the
+  [local store](#a-local-file-for-applications-without-a-database) therefore gets an in-memory
+  `DataSource`, groovybase keeps its changelog there, and every script runs again on every start. Use
+  SQLite for the local store on Spring Boot 3, or see
+  [A local file](#a-local-file-for-applications-without-a-database) for how to keep H2.
+
 ## Tutorial: adding groovybase to an application
 
 This walk-through adds groovybase to an existing Spring Boot application. The example application uses
 PostgreSQL, Liquibase and Actuator and has a table `app_role` with a service on top of it; with another
 database or another migration tool the steps are the same. The log lines and query results below were
-produced by running exactly these steps (Spring Boot 4.1.3, PostgreSQL 17); timestamps are left out.
+produced by running exactly these steps with the Spring Boot 4 line (Spring Boot 4.1.3, PostgreSQL 17);
+they were not recorded again for Spring Boot 3. Timestamps are left out.
 
 ### 1. Add the dependency
 
@@ -172,7 +196,7 @@ produced by running exactly these steps (Spring Boot 4.1.3, PostgreSQL 17); time
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-spring-boot-starter</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>3.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -924,7 +948,7 @@ to the starter:
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-mongodb</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>3.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -986,9 +1010,21 @@ Know the limits before you rely on it:
 - **Processes on one machine:** SQLite lets several processes share the file, and the lock works
   between them. H2 lets one process open the file; a second one that starts at the same time fails
   (exit code 6).
+- **Spring Boot 3 and H2.** Spring Boot 3 configures an in-memory database when H2 and Spring JDBC
+  are on the class path and `spring.datasource.url` is not set, and groovybase brings Spring JDBC.
+  With H2 added for the local store, the application gets an in-memory `DataSource` and groovybase
+  keeps its changelog there (see the next point). Either use SQLite, which Spring Boot does not
+  configure on its own, or keep H2 and switch the in-memory database off:
+
+  ```properties
+  spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+  ```
+
+  `groovybase.store=local` also puts the changelog into the file, but the application keeps the
+  in-memory database, and scripts get it as their `jdbc` variable and run in its transactions.
 - **An in-memory database is not a database to keep a changelog in.** If Spring Boot configures an
-  embedded in-memory database for the application (`spring-boot-starter-jdbc` and H2 on the class
-  path, no `spring.datasource.url`), that is the application's `DataSource`: groovybase puts its
+  embedded in-memory database for the application (H2 on the class path and no
+  `spring.datasource.url`), that is the application's `DataSource`: groovybase puts its
   tables there, they are gone when the process ends, and every script runs on every start. Set
   `groovybase.store=local` in that case. groovybase points it out at every start with a warning in
   the log (`The changelog table GB_CHANGELOG is in an in-memory database (H2). …`); it recognises
@@ -1483,7 +1519,8 @@ called by hand.
 - A script is identified by its path, so it cannot be renamed or moved without being executed again.
 - Not every database is covered by the test suite: Oracle, SQL Server and Db2 are not. The table in
   [Relational databases](#relational-databases) says what was tested and how.
-- Verified with the Groovy version managed by Spring Boot 4.1 (Groovy 5) and with Groovy 4.
+- Verified with the Groovy version managed by Spring Boot 3.5 (Groovy 4.0).
+- Compiled for Java 17 (`--release 17`); the test suite was run on Java 21.
 
 ## Building
 
@@ -1496,7 +1533,7 @@ The build runs unit tests and integration tests. Tests against PostgreSQL, MySQL
 use Testcontainers and are skipped when Docker is not available; the tests against H2, HSQLDB and
 SQLite always run.
 
-`mvn -Pgroovy4 clean install` runs everything against Groovy 4.
+Spring Boot 3.5 manages Groovy 4 already; `mvn -Pgroovy4 clean install` only pins Groovy 4.0.33.
 
 | Module | Content |
 |---|---|

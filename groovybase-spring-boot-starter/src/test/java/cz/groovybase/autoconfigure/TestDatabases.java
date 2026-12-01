@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Assumptions;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
 
 /**
  * Fresh databases for the integration tests. The PostgreSQL container is started once per JVM and
@@ -19,7 +19,7 @@ final class TestDatabases {
 
     private static final AtomicInteger COUNTER = new AtomicInteger();
 
-    private static PostgreSQLContainer postgres;
+    private static PostgreSQLContainer<?> postgres;
 
     private TestDatabases() {
     }
@@ -33,7 +33,7 @@ final class TestDatabases {
     static synchronized Map<String, String> postgres() {
         Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is not available");
         if (postgres == null) {
-            postgres = new PostgreSQLContainer("postgres:17-alpine");
+            postgres = new PostgreSQLContainer<>("postgres:17-alpine");
             postgres.start();
         }
         String database = "it" + COUNTER.incrementAndGet();

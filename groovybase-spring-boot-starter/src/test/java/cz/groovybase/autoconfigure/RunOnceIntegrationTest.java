@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import cz.groovybase.runner.MigrationPhase;
@@ -298,7 +298,7 @@ class RunOnceIntegrationTest extends AbstractGroovyBaseIntegrationTest {
         command.add("--groovybase.master-file=" + writtenMasterFile());
         command.add("--logging.level.root=WARN");
         command.add("--logging.level.cz.groovybase=INFO");
-        command.add("--logging.level.org.springframework.boot.tomcat=INFO");
+        command.add("--logging.level.org.springframework.boot.web.embedded.tomcat=INFO");
         command.add("--spring.main.banner-mode=off");
         command.addAll(List.of(arguments));
         File output = workDir.resolve("output.log").toFile();

@@ -39,10 +39,10 @@ import cz.groovybase.script.ScriptCatalog;
  * and a data source, with plain JDBC transactions. JPA and MongoDB are on the test classpath only for
  * {@code JpaTestApplication} and {@code MongoTestApplication} and are switched off here.
  */
-@SpringBootApplication(excludeName = { "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration",
-        "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
-        "org.springframework.boot.mongodb.autoconfigure.MongoAutoConfiguration",
-        "org.springframework.boot.data.mongodb.autoconfigure.DataMongoAutoConfiguration" })
+@SpringBootApplication(excludeName = { "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration",
+        "org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration",
+        "org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration",
+        "org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration" })
 public class TestApplication {
 
     public static void main(String[] args) {

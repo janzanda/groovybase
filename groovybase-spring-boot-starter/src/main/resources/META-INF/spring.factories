@@ -1,2 +1,2 @@
-org.springframework.boot.EnvironmentPostProcessor=\
+org.springframework.boot.env.EnvironmentPostProcessor=\
 cz.groovybase.autoconfigure.GroovyBaseRunOnceEnvironmentPostProcessor

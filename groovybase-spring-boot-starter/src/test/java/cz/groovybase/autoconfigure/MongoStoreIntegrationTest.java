@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.mongodb.MongoDBContainer;
+import org.testcontainers.containers.MongoDBContainer;
 
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Sorts;
@@ -33,7 +33,7 @@ import cz.groovybase.runner.MigrationPhase;
 class MongoStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     private static final String NO_DATA_SOURCE = "spring.autoconfigure.exclude="
-            + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration";
+            + "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration";
 
     private static final String INSERT_EVENT = "ctx.getBean(org.springframework.data.mongodb.core.MongoTemplate)"
             + ".getCollection('events').insertOne(new org.bson.Document('message', '%s' + ' jdbc='"
@@ -66,7 +66,7 @@ class MongoStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     @BeforeEach
     void newMongoDatabase() {
-        this.mongoUri = "spring.mongodb.uri=" + mongo().getConnectionString() + "/app" + COUNTER.incrementAndGet();
+        this.mongoUri = "spring.data.mongodb.uri=" + mongo().getConnectionString() + "/app" + COUNTER.incrementAndGet();
     }
 
     private void mongoScript(String fileName, String event) {

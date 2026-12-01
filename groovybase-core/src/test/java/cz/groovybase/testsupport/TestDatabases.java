@@ -14,9 +14,9 @@ import org.junit.jupiter.api.Assumptions;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.mariadb.MariaDBContainer;
-import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.containers.MariaDBContainer;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
 
 import cz.groovybase.jdbc.LocalDatabase;
 
@@ -28,11 +28,11 @@ public final class TestDatabases {
 
     private static final AtomicInteger COUNTER = new AtomicInteger();
 
-    private static PostgreSQLContainer postgres;
+    private static PostgreSQLContainer<?> postgres;
 
-    private static MySQLContainer mysql;
+    private static MySQLContainer<?> mysql;
 
-    private static MariaDBContainer mariadb;
+    private static MariaDBContainer<?> mariadb;
 
     private static Path sqliteDirectory;
 
@@ -51,7 +51,7 @@ public final class TestDatabases {
     public static synchronized DataSource postgres() {
         Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is not available");
         if (postgres == null) {
-            postgres = new PostgreSQLContainer("postgres:17-alpine");
+            postgres = new PostgreSQLContainer<>("postgres:17-alpine");
             postgres.start();
         }
         PGSimpleDataSource dataSource = new PGSimpleDataSource();
@@ -65,7 +65,7 @@ public final class TestDatabases {
     public static synchronized DataSource mysql() {
         Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is not available");
         if (mysql == null) {
-            mysql = new MySQLContainer("mysql:8.4");
+            mysql = new MySQLContainer<>("mysql:8.4");
             mysql.start();
         }
         return new DriverManagerDataSource(mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword());
@@ -75,7 +75,7 @@ public final class TestDatabases {
     public static synchronized DataSource mariadb() {
         Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is not available");
         if (mariadb == null) {
-            mariadb = new MariaDBContainer("mariadb:11.8");
+            mariadb = new MariaDBContainer<>("mariadb:11.8");
             mariadb.start();
         }
         return new DriverManagerDataSource(mariadb.getJdbcUrl(), mariadb.getUsername(), mariadb.getPassword());

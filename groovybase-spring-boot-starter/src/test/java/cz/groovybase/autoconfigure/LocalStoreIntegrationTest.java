@@ -32,7 +32,7 @@ class LocalStoreIntegrationTest extends AbstractGroovyBaseIntegrationTest {
 
     /** What an application without a relational database looks like to Spring Boot. */
     private static final String NO_DATA_SOURCE = "spring.autoconfigure.exclude="
-            + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration";
+            + "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration";
 
     private static final String HOOKS = "cz.groovybase.testapp.TestHooks.forId(env.getProperty('test.id'))";
 

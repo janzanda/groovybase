@@ -68,7 +68,7 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
                 """);
 
         ConfigurableApplicationContext context = start("spring.autoconfigure.exclude="
-                + "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration");
+                + "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration");
 
         assertThat(context.getBeanNamesForType(PlatformTransactionManager.class)).isEmpty();
         assertThat(exitCodes(context)).containsExactly(ExitCodes.SCRIPT_FAILED);
