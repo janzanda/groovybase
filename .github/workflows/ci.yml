@@ -1,0 +1,51 @@
+# Builds the 3.x line (Spring Boot 3) and runs every test, including the ones that need Docker.
+name: CI
+
+on:
+  push:
+    branches: [spring-boot-3]
+  pull_request:
+    branches: [spring-boot-3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Docker is available
+        run: docker version
+      # verify includes the comparison of the public API with the last release (api.baseline in pom.xml)
+      - name: Build and test
+        run: mvn -B -ntp verify
+      - name: No test was skipped
+        run: .github/scripts/require-no-skipped-tests.sh
+
+  ports:
+    name: This line has every change of main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Every commit of main has its counterpart
+        run: .github/scripts/check-ports.sh origin/main

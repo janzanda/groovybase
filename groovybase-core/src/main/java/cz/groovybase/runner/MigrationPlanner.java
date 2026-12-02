@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import cz.groovybase.Internal;
 import cz.groovybase.changelog.ChangelogEntry;
 import cz.groovybase.changelog.ExecutionStatus;
 import cz.groovybase.runner.PlannedScript.Reason;
@@ -21,9 +22,12 @@ import cz.groovybase.script.ScriptType;
  * <li>a script whose last execution failed is executed again (whether or not it changed),</li>
  * <li>a successfully executed script is never executed again; if its checksum changed, that is an
  * error or a warning depending on the policy,</li>
- * <li>unless it is repeatable: then it is executed again when its checksum changed.</li>
+ * <li>unless it is repeatable: then it is executed again when its checksum changed,</li>
+ * <li>or unless the checksum it was executed with is one of its
+ * {@linkplain MigrationScript#validChecksums() valid checksums}: then it is up to date.</li>
  * </ul>
  */
+@Internal
 public final class MigrationPlanner {
 
     private MigrationPlanner() {
@@ -63,6 +67,9 @@ public final class MigrationPlanner {
             else if (script.type() == ScriptType.REPEATABLE) {
                 toRun.add(new PlannedScript(script, Reason.CHANGED));
             }
+            else if (script.validChecksums().contains(entry.checksum())) {
+                upToDate++;
+            }
             else {
                 mismatches.add(script.fileName() + " (executed " + entry.executedAt() + " as " + entry.fileName()
                         + " with checksum " + entry.checksum() + ", now " + script.checksum() + ")");
@@ -74,7 +81,9 @@ public final class MigrationPlanner {
                 throw new ChecksumMismatchException("Already executed script" + (mismatches.size() == 1 ? " was" : "s were")
                         + " modified: " + String.join("; ", mismatches) + ". A script that has been executed must"
                         + " not change, unless the master file gives it runOnChange=\"true\"; put the change into a"
-                        + " new script, or set groovybase.checksum-mismatch=warn to tolerate it.");
+                        + " new script. If the script had to be repaired and is not to be executed again where it"
+                        + " has been executed, give it validChecksum=\"<the checksum it was executed with>\" in the"
+                        + " master file. groovybase.checksum-mismatch=warn tolerates every modified script.");
             }
             for (String mismatch : mismatches) {
                 warnings.add("Already executed script was modified and is NOT executed again: " + mismatch);

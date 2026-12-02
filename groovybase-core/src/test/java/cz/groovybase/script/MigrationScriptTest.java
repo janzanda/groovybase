@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -62,6 +63,48 @@ class MigrationScriptTest {
                 .isThrownBy(() -> MigrationScript.of("1.0/big-import.groovy", "test:a",
                         "// groovybase: transactinal=false\n", false))
                 .withMessageContaining("1.0/big-import.groovy").withMessageContaining("transactinal");
+    }
+
+    @Test
+    void scriptAcceptsNoChecksumButItsOwnUnlessItIsGivenSome() {
+        MigrationScript script = MigrationScript.of("1.0/init-roles.groovy", "test:a", "println 2", false);
+        String earlier = Checksums.sha256("println 1");
+        String earliest = Checksums.sha256("println 0");
+
+        MigrationScript repaired = script.withValidChecksums(List.of(" " + earlier.toUpperCase() + " ", earliest));
+
+        assertThat(script.validChecksums()).isEmpty();
+        assertThat(repaired.validChecksums()).containsExactlyInAnyOrder(earlier, earliest);
+        assertThat(repaired.checksum()).isEqualTo(script.checksum());
+        assertThat(repaired.id()).isEqualTo(script.id());
+        assertThat(repaired.content()).isEqualTo(script.content());
+        // the script as it was created before there were valid checksums
+        assertThat(new MigrationScript(script.id(), script.type(), script.description(), script.fileName(),
+                script.extension(), script.location(), script.content(), script.checksum(), script.transactional()))
+                .isEqualTo(script);
+    }
+
+    @Test
+    void validChecksumMustBeAChecksum() {
+        MigrationScript script = MigrationScript.of("1.0/init-roles.groovy", "test:a", "println 2", false);
+
+        for (String notAChecksum : List.of("4e11...b980", "", Checksums.sha256("println 1").substring(1),
+                Checksums.sha256("println 1") + "0", "g".repeat(64))) {
+            assertThatExceptionOfType(ScriptValidationException.class)
+                    .isThrownBy(() -> script.withValidChecksums(List.of(notAChecksum)))
+                    .withMessageContaining("1.0/init-roles.groovy")
+                    .withMessageContaining("validChecksum '" + notAChecksum + "' is not a checksum");
+        }
+    }
+
+    @Test
+    void repeatableScriptCannotHaveAValidChecksum() {
+        MigrationScript repeatable = MigrationScript.of("refresh.groovy", "test:a", "println 2", true);
+
+        assertThatExceptionOfType(ScriptValidationException.class)
+                .isThrownBy(() -> repeatable.withValidChecksums(List.of(Checksums.sha256("println 1"))))
+                .withMessageContaining("refresh.groovy").withMessageContaining("runOnChange")
+                .withMessageContaining("cannot have a validChecksum");
     }
 
     @Test

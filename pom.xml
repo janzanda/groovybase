@@ -63,6 +63,14 @@
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
         <central-publishing-maven-plugin.version>0.12.0</central-publishing-maven-plugin.version>
+        <japicmp-maven-plugin.version>0.28.0</japicmp-maven-plugin.version>
+
+        <!-- The public API of every module is compared with this version, the last release of this
+             line, and an incompatible change fails the build (mvn verify). There is no release yet, so
+             the check is skipped; with the first release, put its version here and set the second
+             property to false. -->
+        <api.baseline>0.0.0</api.baseline>
+        <api.check.skip>true</api.check.skip>
     </properties>
 
     <dependencyManagement>
@@ -218,9 +226,51 @@
                     <artifactId>central-publishing-maven-plugin</artifactId>
                     <version>${central-publishing-maven-plugin.version}</version>
                 </plugin>
+                <plugin>
+                    <groupId>com.github.siom79.japicmp</groupId>
+                    <artifactId>japicmp-maven-plugin</artifactId>
+                    <version>${japicmp-maven-plugin.version}</version>
+                </plugin>
             </plugins>
         </pluginManagement>
         <plugins>
+            <!-- Compatibility of the public API with the last release, see the property api.baseline.
+                 What carries @cz.groovybase.Internal is not public API and is left out. -->
+            <plugin>
+                <groupId>com.github.siom79.japicmp</groupId>
+                <artifactId>japicmp-maven-plugin</artifactId>
+                <configuration>
+                    <skip>${api.check.skip}</skip>
+                    <oldVersion>
+                        <dependency>
+                            <groupId>${project.groupId}</groupId>
+                            <artifactId>${project.artifactId}</artifactId>
+                            <version>${api.baseline}</version>
+                            <type>jar</type>
+                        </dependency>
+                    </oldVersion>
+                    <parameter>
+                        <onlyModified>true</onlyModified>
+                        <accessModifier>protected</accessModifier>
+                        <!-- A baseline that cannot be found fails the build instead of passing unchecked. -->
+                        <ignoreMissingOldVersion>false</ignoreMissingOldVersion>
+                        <excludes>
+                            <exclude>@cz.groovybase.Internal</exclude>
+                        </excludes>
+                        <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
+                        <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
+                    </parameter>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>api-compatibility</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>cmp</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-source-plugin</artifactId>

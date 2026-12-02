@@ -2,6 +2,7 @@ package cz.groovybase.lock;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -9,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 import cz.groovybase.GroovyBaseException;
 
@@ -162,8 +164,16 @@ public abstract class HeartbeatMigrationLock implements MigrationLock {
 
         Handle(long acquiredAt) {
             this.confirmedUntil = acquiredAt + HeartbeatMigrationLock.this.ttl.toNanos();
+            // What the heartbeat logs carries the logging context of the thread that took the lock, which
+            // says, for one, which target the lock belongs to.
+            Map<String, String> loggingContext = MDC.getCopyOfContextMap();
             this.heartbeat = Executors.newSingleThreadScheduledExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "groovybase-lock-heartbeat");
+                Thread thread = new Thread(() -> {
+                    if (loggingContext != null) {
+                        MDC.setContextMap(loggingContext);
+                    }
+                    runnable.run();
+                }, "groovybase-lock-heartbeat");
                 thread.setDaemon(true);
                 return thread;
             });

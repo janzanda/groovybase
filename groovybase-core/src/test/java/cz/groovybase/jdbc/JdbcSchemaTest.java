@@ -13,7 +13,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import cz.groovybase.changelog.ChangelogEntry;
+
 class JdbcSchemaTest {
+
+    /**
+     * An entry of the changelog cuts its error message to a length of its own. The column is declared here,
+     * with a number of its own, and has to be exactly that wide.
+     */
+    @ParameterizedTest
+    @EnumSource(DatabasePlatform.class)
+    void errorMessageColumnIsAsWideAsTheLongestErrorMessageOfAnEntry(DatabasePlatform platform) {
+        assertThat(JdbcSchema.changelogTable(platform, "T"))
+                .contains(" ERROR_MESSAGE " + platform.varchar(ChangelogEntry.MAX_ERROR_LENGTH) + ", ");
+    }
 
     /** The DDL with standard SQL type names; databases groovybase does not recognise get it. */
     @Test

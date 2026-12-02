@@ -1,0 +1,4 @@
+# Commits of main (the 4.x line) that this branch (the 3.x line) has no counterpart of, on purpose.
+# One commit per line: the full sha, then the reason. Read by .github/scripts/check-ports.sh.
+
+6cdb73e8e30a79853bccf96da8b66202a3a8d623 Names main as the 4.x line; this branch says the same in 47946c0.

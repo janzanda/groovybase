@@ -10,6 +10,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.util.ClassUtils;
 
 import cz.groovybase.GroovyBaseException;
+import cz.groovybase.Internal;
 
 /**
  * A private embedded database in a local file, for applications that have no database of their own.
@@ -19,6 +20,7 @@ import cz.groovybase.GroovyBaseException;
  * the scripts on its own, and an instance that loses the file (a container without a volume) runs all
  * of them again.
  */
+@Internal
 public final class LocalDatabase {
 
     /** Base name of the database file inside the directory. */

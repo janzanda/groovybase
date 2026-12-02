@@ -17,12 +17,14 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import cz.groovybase.GroovyBaseException;
+import cz.groovybase.Internal;
 
 /**
  * Small helpers shared by the JDBC changelog and lock: table name validation, table creation that
  * tolerates another instance creating the same table at the same moment, and the transaction template
  * used for groovybase's own bookkeeping.
  */
+@Internal
 public final class JdbcTables {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcTables.class);

@@ -355,6 +355,63 @@ class MasterFileScriptLocatorTest {
     }
 
     @Test
+    void validChecksumListsTheEarlierContentsOfAScriptThatAreAccepted() throws IOException {
+        String first = Checksums.sha256("println 0");
+        String second = Checksums.sha256("println 1");
+        file("repaired.groovy", "println 2");
+        file("repaired-twice.groovy", "println 2");
+        file("plain.groovy", "println 3");
+        file("master.xml", "<groovybase><include file=\"repaired.groovy\" validChecksum=\"" + first.toUpperCase()
+                + "\"/><include file=\"repaired-twice.groovy\" runOnChange=\"false\" validChecksum=\" " + first
+                + ",\n        " + second + " \"/><include file=\"plain.groovy\"/></groovybase>");
+
+        List<MigrationScript> scripts = locator("master.xml").locate();
+
+        assertThat(scripts).extracting(MigrationScript::id).containsExactly("P:repaired.groovy",
+                "P:repaired-twice.groovy", "P:plain.groovy");
+        assertThat(scripts.get(0).validChecksums()).containsExactly(first);
+        assertThat(scripts.get(1).validChecksums()).containsExactlyInAnyOrder(first, second);
+        assertThat(scripts.get(2).validChecksums()).isEmpty();
+        assertThat(scripts).extracting(MigrationScript::type).containsOnly(ScriptType.VERSIONED);
+        // what is accepted does not change what the script itself is
+        assertThat(scripts.get(0).checksum()).isEqualTo(Checksums.sha256("println 2"));
+    }
+
+    @Test
+    void validChecksumIsRejectedForAMasterFile() throws IOException {
+        master("nested.xml");
+        file("master.xml", "<groovybase><include file=\"nested.xml\" validChecksum=\""
+                + Checksums.sha256("println 1") + "\"/></groovybase>");
+
+        failure("master.xml").withMessageContaining("validChecksum belongs to a script, but 'nested.xml' is a"
+                + " master file");
+    }
+
+    @Test
+    void validChecksumIsRejectedForAScriptWithRunOnChange() throws IOException {
+        file("refresh.groovy", "println 2");
+        file("master.xml", "<groovybase><include file=\"refresh.groovy\" runOnChange=\"true\" validChecksum=\""
+                + Checksums.sha256("println 1") + "\"/></groovybase>");
+
+        failure("master.xml").withMessageContaining("refresh.groovy")
+                .withMessageContaining("cannot have a validChecksum");
+    }
+
+    @Test
+    void validChecksumMustBeAChecksum() throws IOException {
+        file("repaired.groovy", "println 2");
+        file("master.xml", "<groovybase><include file=\"repaired.groovy\" validChecksum=\"4e11...b980\"/>"
+                + "</groovybase>");
+
+        failure("master.xml").withMessageContaining("repaired.groovy")
+                .withMessageContaining("validChecksum '4e11...b980' is not a checksum");
+
+        file("master.xml", "<groovybase><include file=\"repaired.groovy\" validChecksum=\" , \"/></groovybase>");
+
+        failure("master.xml").withMessageContaining("validChecksum of 'repaired.groovy' is empty");
+    }
+
+    @Test
     void scriptNeedsAnExtensionAndAPathThatFitsTheChangelog() throws IOException {
         file("init-roles", "println 1");
         master("master.xml", "init-roles");

@@ -17,7 +17,12 @@ public final class CapturedLog implements AutoCloseable {
     private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
 
     public CapturedLog(Class<?> type) {
-        this.logger = (Logger) LoggerFactory.getLogger(type);
+        this(type.getName());
+    }
+
+    /** Collects what the logger of this name and the loggers below it log. */
+    public CapturedLog(String loggerName) {
+        this.logger = (Logger) LoggerFactory.getLogger(loggerName);
         this.appender.start();
         this.logger.addAppender(this.appender);
     }
@@ -26,6 +31,21 @@ public final class CapturedLog implements AutoCloseable {
     public List<String> warningsAbout(String text) {
         return List.copyOf(this.appender.list).stream().filter(event -> event.getLevel() == Level.WARN)
                 .map(ILoggingEvent::getFormattedMessage).filter(message -> message.contains(text)).toList();
+    }
+
+    /** Everything logged so far that mentions the given text, whatever its level, as formatted messages. */
+    public List<String> messagesAbout(String text) {
+        return List.copyOf(this.appender.list).stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(message -> message.contains(text)).toList();
+    }
+
+    /**
+     * The value the logging context (MDC) had under the given key for every message logged so far that
+     * mentions the given text; {@code null} where the key was not set.
+     */
+    public List<String> contextOf(String key, String text) {
+        return List.copyOf(this.appender.list).stream().filter(event -> event.getFormattedMessage().contains(text))
+                .map(event -> event.getMDCPropertyMap().get(key)).toList();
     }
 
     @Override

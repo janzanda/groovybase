@@ -111,6 +111,19 @@ abstract class AbstractJdbcChangelogRepositoryTest {
     }
 
     @Test
+    void findsTheEntryOfOneScript() {
+        MigrationScript first = script("1.0/first.groovy", "a");
+        MigrationScript second = script("1.0/second.groovy", "b");
+        this.repository.recordInNewTransaction(ChangelogEntry.success(first, NOW, 5, "host"));
+        this.repository.recordInNewTransaction(ChangelogEntry.failure(second, NOW, 7, "boom", "host"));
+
+        assertThat(this.repository.find(second.id())).hasValue(this.repository.findAll().get(second.id()));
+        assertThat(this.repository.find(second.id()).orElseThrow().status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(this.repository.find(first.id()).orElseThrow().checksum()).isEqualTo(first.checksum());
+        assertThat(this.repository.find("P:1.0/never-executed.groovy")).isEmpty();
+    }
+
+    @Test
     void storesAndReadsAScriptWithTheLongestPath() {
         String path = "release-10/" + "d/".repeat(84) + "init.groovy";
         assertThat(path).hasSize(MigrationScript.MAX_PATH_LENGTH);
@@ -150,6 +163,18 @@ abstract class AbstractJdbcChangelogRepositoryTest {
         assertThat(entry.checksum()).isEqualTo(fixed.checksum());
         assertThat(entry.executedAt()).isEqualTo(NOW.plusSeconds(60));
         assertThat(entry.executedBy()).isEqualTo("other");
+    }
+
+    @Test
+    void deletesTheEntriesItIsGivenAndNoOthers() {
+        for (String name : List.of("a.groovy", "b.groovy", "c.groovy")) {
+            this.repository.recordInNewTransaction(ChangelogEntry.success(script(name, name), NOW, 5, "host"));
+        }
+
+        this.repository.delete(List.of("P:a.groovy", "P:c.groovy", "P:never-recorded.groovy"));
+        this.repository.delete(List.of());
+
+        assertThat(this.repository.findAll()).containsOnlyKeys("P:b.groovy");
     }
 
     @Test

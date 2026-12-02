@@ -64,6 +64,32 @@
       ]
     },
     {
+      "name": "groovybase.orphaned-entries",
+      "values": [
+        {
+          "value": "keep",
+          "description": "Changelog entries that have no script any more stay in the changelog and are mentioned in the log at every start."
+        },
+        {
+          "value": "delete",
+          "description": "Such entries are deleted from the changelog. A script that is listed again later runs again."
+        }
+      ]
+    },
+    {
+      "name": "groovybase.targets.on-failure",
+      "values": [
+        {
+          "value": "stop",
+          "description": "The targets behind the one that failed are not run."
+        },
+        {
+          "value": "continue",
+          "description": "The remaining targets are run. The run still fails, with the failure of the first target that failed."
+        }
+      ]
+    },
+    {
       "name": "groovybase.fail-action",
       "values": [
         {

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -49,6 +50,11 @@ import org.xml.sax.SAXParseException;
  * relative to the directory of the outermost master file (for a file with a prefix, the location
  * with its prefix), so it does not depend on where the application is installed.
  *
+ * <p>A script that had to be repaired after it was executed names the checksums of its earlier contents
+ * in {@code validChecksum}, each written in full and separated by commas or white space. Where the
+ * changelog says that the script was executed with one of them, it is up to date; see
+ * {@link MigrationScript#validChecksums()}.
+ *
  * <p>The file is read strictly: an unknown element or attribute, a file that does not exist and a
  * file that is included twice are errors, so that a typo cannot silently drop or repeat a script.
  */
@@ -61,6 +67,8 @@ public class MasterFileScriptLocator implements ScriptLocator {
     private static final String FILE = "file";
 
     private static final String RUN_ON_CHANGE = "runOnChange";
+
+    private static final String VALID_CHECKSUM = "validChecksum";
 
     private static final String MASTER_SUFFIX = ".xml";
 
@@ -142,11 +150,18 @@ public class MasterFileScriptLocator implements ScriptLocator {
                     throw new ScriptValidationException("Master file " + masterLocation + ": " + RUN_ON_CHANGE
                             + " belongs to a script, but '" + path + "' is a master file");
                 }
+                if (include.validChecksums() != null) {
+                    throw new ScriptValidationException("Master file " + masterLocation + ": " + VALID_CHECKSUM
+                            + " belongs to a script, but '" + path + "' is a master file");
+                }
                 load(target, targetLocation, spelledOut.substring(0, spelledOut.lastIndexOf('/') + 1), chain,
                         includedBy, scripts);
             }
             else {
-                scripts.add(read(target, targetLocation, spelledOut, Boolean.TRUE.equals(include.runOnChange())));
+                MigrationScript script = read(target, targetLocation, spelledOut,
+                        Boolean.TRUE.equals(include.runOnChange()));
+                scripts.add(include.validChecksums() != null ? script.withValidChecksums(include.validChecksums())
+                        : script);
             }
         }
         chain.removeLast();
@@ -210,14 +225,15 @@ public class MasterFileScriptLocator implements ScriptLocator {
                     throw new ScriptValidationException("Master file " + masterLocation + ": unknown element <"
                             + element.getTagName() + ">, expected <" + INCLUDE + " " + FILE + "=\"...\"/>");
                 }
-                requireAttributes(element, masterLocation, FILE, RUN_ON_CHANGE);
+                requireAttributes(element, masterLocation, FILE, RUN_ON_CHANGE, VALID_CHECKSUM);
                 requireNoContent(element, masterLocation);
                 String file = element.getAttribute(FILE).strip();
                 if (file.isEmpty()) {
                     throw new ScriptValidationException("Master file " + masterLocation + ": <" + INCLUDE
                             + "> needs a " + FILE + " attribute with the path of a script or of a master file");
                 }
-                files.add(new Include(file, runOnChange(element, file, masterLocation)));
+                files.add(new Include(file, runOnChange(element, file, masterLocation),
+                        validChecksums(element, file, masterLocation)));
             }
             else {
                 requireNoText(child, root, masterLocation);
@@ -237,6 +253,20 @@ public class MasterFileScriptLocator implements ScriptLocator {
                     + file + "' must be true or false, not '" + value + "'");
         }
         return Boolean.valueOf(value);
+    }
+
+    /** The checksums the include lists, {@code null} if it does not have the attribute. */
+    private static List<String> validChecksums(Element include, String file, String masterLocation) {
+        if (!include.hasAttribute(VALID_CHECKSUM)) {
+            return null;
+        }
+        List<String> checksums = Arrays.stream(include.getAttribute(VALID_CHECKSUM).split("[\\s,]+"))
+                .filter(checksum -> !checksum.isEmpty()).toList();
+        if (checksums.isEmpty()) {
+            throw new ScriptValidationException("Master file " + masterLocation + ": " + VALID_CHECKSUM + " of '"
+                    + file + "' is empty; it takes the checksums the script was executed with");
+        }
+        return checksums;
     }
 
     private static Document parse(Resource master, String masterLocation) {
@@ -293,9 +323,10 @@ public class MasterFileScriptLocator implements ScriptLocator {
     }
 
     /**
-     * @param file        path as written in the master file
-     * @param runOnChange the attribute of the same name, {@code null} if absent
+     * @param file           path as written in the master file
+     * @param runOnChange    the attribute of the same name, {@code null} if absent
+     * @param validChecksums the checksums of the attribute {@code validChecksum}, {@code null} if absent
      */
-    private record Include(String file, Boolean runOnChange) {
+    private record Include(String file, Boolean runOnChange, List<String> validChecksums) {
     }
 }

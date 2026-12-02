@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -95,6 +96,18 @@ abstract class AbstractMongoChangelogRepositoryTest {
         assertThat(entry.checksum()).isEqualTo(fixed.checksum());
         assertThat(entry.executedAt()).isEqualTo(NOW.plusSeconds(60));
         assertThat(entry.executedBy()).isEqualTo("other");
+    }
+
+    @Test
+    void deletesTheEntriesItIsGivenAndNoOthers() {
+        for (String name : List.of("a.groovy", "b.groovy", "c.groovy")) {
+            this.repository.recordInNewTransaction(ChangelogEntry.success(script(name, name), NOW, 5, "host"));
+        }
+
+        this.repository.delete(List.of("P:a.groovy", "P:c.groovy", "P:never-recorded.groovy"));
+        this.repository.delete(List.of());
+
+        assertThat(this.repository.findAll()).containsOnlyKeys("P:b.groovy");
     }
 
     @Test
