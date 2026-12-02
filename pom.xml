@@ -7,7 +7,7 @@
 
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-parent</artifactId>
-    <version>4.0.0</version>
+    <version>4.1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>groovybase</name>
@@ -67,11 +67,9 @@
         <japicmp-maven-plugin.version>0.28.0</japicmp-maven-plugin.version>
 
         <!-- The public API of every module is compared with this version, the last release of this
-             line, and an incompatible change fails the build (mvn verify). There is no release yet, so
-             the check is skipped; with the first release, put its version here and set the second
-             property to false. -->
-        <api.baseline>0.0.0</api.baseline>
-        <api.check.skip>true</api.check.skip>
+             line, and an incompatible change fails the build (mvn verify). -->
+        <api.baseline>4.0.0</api.baseline>
+        <api.check.skip>false</api.check.skip>
     </properties>
 
     <dependencyManagement>
