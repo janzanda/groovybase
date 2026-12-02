@@ -7,10 +7,14 @@ applies to both lines unless it says otherwise.
 What an application may rely on, and what the parts of a version mean, is in
 [Public API and versions](README.md#public-api-and-versions) of the README.
 
-## Unreleased: 4.0.0 and 3.0.0
+## Unreleased
 
-Nothing has been released yet. This section is for applications that were built against a snapshot:
-it lists what changed between the snapshots.
+Nothing yet.
+
+## 4.0.0 and 3.0.0 (2 December 2026)
+
+The first release. For applications that were built against a snapshot, this section lists what
+changed between the snapshots.
 
 ### Breaking changes
 
