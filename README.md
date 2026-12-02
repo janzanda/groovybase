@@ -1816,8 +1816,7 @@ the last release of the line (with [japicmp](https://siom79.github.io/japicmp/),
 `api.baseline` in `pom.xml` is that release) and fails when a class, a method or a field was removed or
 made less accessible, when a signature changed, or when an interface got a new abstract method. A
 breaking change that is made on purpose is named in the `<excludes>` of that check and described in
-`CHANGELOG.md`; the build still fails for any other. Until the first release there is nothing to
-compare with, and the check is switched off (`api.check.skip`).
+`CHANGELOG.md`; the build still fails for any other.
 
 ## Limitations
 

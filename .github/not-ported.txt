@@ -3,3 +3,4 @@
 
 6cdb73e8e30a79853bccf96da8b66202a3a8d623 Names main as the 4.x line; this branch says the same in 47946c0.
 197df0cb74c747e5b31ab2d6b48995f877239af6 Releases 4.0.0, the 4.x line; this line is released in its own commit.
+9d7b7a6f49df8340be6ce62d078eb277ab3621cd Moves the 4.x line to its next version; this line does the same in its own commit.
