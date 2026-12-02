@@ -120,14 +120,13 @@ for Spring Boot 3 use version 3.x, see [Spring Boot 3 and Spring Boot 4](#spring
 The changelog is normally kept in the application's database (any JDBC `DataSource`); applications
 without one can use MongoDB or a local file, see [Where the changelog is kept](#where-the-changelog-is-kept).
 
-groovybase is not on Maven Central yet. Until the first release, build it from the sources and install
-it into your local Maven repository, see [Building](#building).
+groovybase is on Maven Central:
 
 ```xml
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-spring-boot-starter</artifactId>
-    <version>4.0.0-SNAPSHOT</version>
+    <version>4.0.0</version>
 </dependency>
 ```
 
@@ -197,7 +196,7 @@ produced by running exactly these steps (Spring Boot 4.1.3, PostgreSQL 17); time
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-spring-boot-starter</artifactId>
-    <version>4.0.0-SNAPSHOT</version>
+    <version>4.0.0</version>
 </dependency>
 ```
 
@@ -1106,7 +1105,7 @@ to the starter:
 <dependency>
     <groupId>io.github.janzanda</groupId>
     <artifactId>groovybase-mongodb</artifactId>
-    <version>4.0.0-SNAPSHOT</version>
+    <version>4.0.0</version>
 </dependency>
 ```
 
