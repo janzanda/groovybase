@@ -17,6 +17,8 @@ import org.springframework.validation.annotation.Validated;
 
 import cz.groovybase.runner.ChecksumMismatchPolicy;
 import cz.groovybase.runner.DependencyTimeoutAction;
+import cz.groovybase.runner.OrphanedEntriesAction;
+import cz.groovybase.targets.TargetFailureAction;
 
 /**
  * Configuration of groovybase.
@@ -104,6 +106,14 @@ public class GroovyBaseProperties {
     private ChecksumMismatchPolicy checksumMismatch = ChecksumMismatchPolicy.FAIL;
 
     /**
+     * What to do with changelog entries that have no script any more, because the script was taken
+     * off the master file, moved or renamed: 'keep' them and mention them in the log at every start,
+     * or 'delete' them from the changelog.
+     */
+    @NotNull
+    private OrphanedEntriesAction orphanedEntries = OrphanedEntriesAction.KEEP;
+
+    /**
      * Whether the application reports that it refuses traffic (readiness) until the scripts have
      * finished.
      */
@@ -146,6 +156,12 @@ public class GroovyBaseProperties {
      */
     @NotNull
     private DependencyTimeoutAction dependenciesOnTimeout = DependencyTimeoutAction.FAIL;
+
+    /**
+     * Runs over several databases, in an application that has a MigrationTargetProvider bean.
+     */
+    @Valid
+    private final Targets targets = new Targets();
 
     public boolean isEnabled() {
         return this.enabled;
@@ -227,6 +243,14 @@ public class GroovyBaseProperties {
         this.checksumMismatch = checksumMismatch;
     }
 
+    public OrphanedEntriesAction getOrphanedEntries() {
+        return this.orphanedEntries;
+    }
+
+    public void setOrphanedEntries(OrphanedEntriesAction orphanedEntries) {
+        this.orphanedEntries = orphanedEntries;
+    }
+
     public boolean isBlockReadiness() {
         return this.blockReadiness;
     }
@@ -283,6 +307,10 @@ public class GroovyBaseProperties {
         this.dependenciesOnTimeout = dependenciesOnTimeout;
     }
 
+    public Targets getTargets() {
+        return this.targets;
+    }
+
     @AssertTrue(message = "lock-timeout and dependencies-timeout must not be negative")
     boolean isTimeoutsNotNegative() {
         return (this.lockTimeout == null || !this.lockTimeout.isNegative())
@@ -292,6 +320,27 @@ public class GroovyBaseProperties {
     @AssertTrue(message = "lock-ttl must be at least 3 seconds")
     boolean isLockTtlLongEnough() {
         return this.lockTtl == null || this.lockTtl.compareTo(Duration.ofSeconds(3)) >= 0;
+    }
+
+    /**
+     * Settings of a run over the targets of a MigrationTargetProvider.
+     */
+    public static class Targets {
+
+        /**
+         * What to do with the targets that have not been run yet when a target fails: 'stop' does not
+         * run them, 'continue' runs them all. The run fails either way.
+         */
+        @NotNull
+        private TargetFailureAction onFailure = TargetFailureAction.STOP;
+
+        public TargetFailureAction getOnFailure() {
+            return this.onFailure;
+        }
+
+        public void setOnFailure(TargetFailureAction onFailure) {
+            this.onFailure = onFailure;
+        }
     }
 
     /**

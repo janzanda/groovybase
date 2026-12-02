@@ -1,0 +1,77 @@
+# Builds the 4.x line (Spring Boot 4) and runs every test, including the ones that need Docker.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Mondays, 05:17 UTC: is every change of this branch in the 3.x line as well?
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (JDK ${{ matrix.java }})
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['21', '25']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Docker is available
+        run: docker version
+      # verify includes the comparison of the public API with the last release (api.baseline in pom.xml)
+      - name: Build and test
+        run: mvn -B -ntp verify
+      - name: No test was skipped
+        run: .github/scripts/require-no-skipped-tests.sh
+
+  groovy4:
+    name: Build and test with Groovy 4
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: '21'
+          cache: maven
+      - name: Docker is available
+        run: docker version
+      - name: Build and test
+        run: mvn -B -ntp -Pgroovy4 verify
+      - name: No test was skipped
+        run: .github/scripts/require-no-skipped-tests.sh
+
+  ports:
+    name: The 3.x line has every change of this branch
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The script and the list of commits that need no port are on the branch of the 3.x line.
+      - uses: actions/checkout@v5
+        with:
+          ref: spring-boot-3
+          fetch-depth: 0
+      - name: Every commit of main has its counterpart
+        run: .github/scripts/check-ports.sh origin/main

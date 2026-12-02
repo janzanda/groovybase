@@ -120,7 +120,54 @@ class MigrationPlannerTest {
                 .isThrownBy(() -> MigrationPlanner.plan(List.of(modified, b), changelog(succeeded(original)),
                         ChecksumMismatchPolicy.FAIL))
                 .withMessageContaining("a.groovy").withMessageContaining(original.checksum())
-                .withMessageContaining(modified.checksum()).withMessageContaining("runOnChange=\"true\"");
+                .withMessageContaining(modified.checksum()).withMessageContaining("runOnChange=\"true\"")
+                .withMessageContaining("validChecksum=");
+    }
+
+    @Test
+    void modifiedScriptIsUpToDateWhereTheChecksumItWasExecutedWithIsValid() {
+        MigrationScript original = script("a.groovy", "a");
+        MigrationScript repaired = script("a.groovy", "a repaired").withValidChecksums(List.of(original.checksum()));
+        MigrationScript b = script("b.groovy", "b");
+
+        MigrationPlan plan = MigrationPlanner.plan(List.of(repaired, b), changelog(succeeded(original)),
+                ChecksumMismatchPolicy.FAIL);
+
+        assertThat(names(plan)).containsExactly("b.groovy");
+        assertThat(plan.upToDate()).isEqualTo(1);
+        assertThat(plan.warnings()).isEmpty();
+        assertThat(plan.orphanedEntries()).isEmpty();
+    }
+
+    @Test
+    void validChecksumHelpsOnlyWhereItIsTheOneTheScriptWasExecutedWith() {
+        MigrationScript original = script("a.groovy", "a");
+        MigrationScript other = script("a.groovy", "something else");
+        MigrationScript repaired = script("a.groovy", "a repaired").withValidChecksums(List.of(other.checksum()));
+
+        assertThatExceptionOfType(ChecksumMismatchException.class)
+                .isThrownBy(() -> MigrationPlanner.plan(List.of(repaired), changelog(succeeded(original)),
+                        ChecksumMismatchPolicy.FAIL))
+                .withMessageContaining("a.groovy").withMessageContaining(original.checksum());
+    }
+
+    @Test
+    void scriptWithAValidChecksumIsExecutedWhereItFailedAndWhereItIsNew() {
+        MigrationScript original = script("a.groovy", "a");
+        MigrationScript repaired = script("a.groovy", "a repaired").withValidChecksums(List.of(original.checksum()));
+
+        MigrationPlan whereItFailed = MigrationPlanner.plan(List.of(repaired), changelog(failed(original)),
+                ChecksumMismatchPolicy.FAIL);
+        MigrationPlan whereItIsNew = MigrationPlanner.plan(List.of(repaired), Map.of(), ChecksumMismatchPolicy.FAIL);
+        MigrationPlan whereTheRepairedOneWasExecuted = MigrationPlanner.plan(List.of(repaired),
+                changelog(succeeded(repaired)), ChecksumMismatchPolicy.FAIL);
+
+        assertThat(whereItFailed.toRun()).extracting(PlannedScript::reason)
+                .containsExactly(Reason.RETRY_AFTER_FAILURE);
+        assertThat(whereItFailed.toRun().get(0).script().checksum()).isEqualTo(repaired.checksum());
+        assertThat(whereItIsNew.toRun()).extracting(PlannedScript::reason).containsExactly(Reason.NEW);
+        assertThat(whereTheRepairedOneWasExecuted.toRun()).isEmpty();
+        assertThat(whereTheRepairedOneWasExecuted.upToDate()).isEqualTo(1);
     }
 
     @Test

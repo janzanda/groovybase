@@ -2,7 +2,7 @@ package cz.groovybase.jdbc;
 
 import java.util.List;
 
-import cz.groovybase.changelog.ChangelogEntry;
+import cz.groovybase.Internal;
 
 /**
  * The tables of the JDBC changelog and lock, for every {@link DatabasePlatform}.
@@ -12,6 +12,7 @@ import cz.groovybase.changelog.ChangelogEntry;
  * shipped next to this class are the output of {@link #script} for the default table names (a test
  * keeps them identical).
  */
+@Internal
 public final class JdbcSchema {
 
     /** Default name of the changelog table. */
@@ -19,6 +20,14 @@ public final class JdbcSchema {
 
     /** Default name of the lock table. */
     public static final String DEFAULT_LOCK_TABLE = "GB_LOCK";
+
+    /**
+     * Width of the column of the error message, in characters. It is the length an entry of the changelog
+     * cuts its message to ({@link cz.groovybase.changelog.ChangelogEntry#MAX_ERROR_LENGTH}). The number
+     * is written out here so that this package does not need the one that builds on it; a test keeps the
+     * two the same.
+     */
+    private static final int ERROR_MESSAGE_LENGTH = 2000;
 
     private JdbcSchema() {
     }
@@ -78,7 +87,7 @@ public final class JdbcSchema {
                 "STATUS " + platform.varchar(10) + " NOT NULL",
                 "EXECUTED_AT " + platform.timestamp() + " NOT NULL",
                 "DURATION_MS " + platform.bigint() + " NOT NULL",
-                "ERROR_MESSAGE " + platform.varchar(ChangelogEntry.MAX_ERROR_LENGTH),
+                "ERROR_MESSAGE " + platform.varchar(ERROR_MESSAGE_LENGTH),
                 "EXECUTED_BY " + platform.varchar(255) + " NOT NULL",
                 "EXEC_COUNT " + platform.integer() + " NOT NULL",
                 "CONSTRAINT PK_" + JdbcTables.simpleName(table) + " PRIMARY KEY (SCRIPT_ID)");

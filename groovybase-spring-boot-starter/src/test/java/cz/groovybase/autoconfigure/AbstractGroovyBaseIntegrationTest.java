@@ -49,6 +49,9 @@ abstract class AbstractGroovyBaseIntegrationTest {
     /** The scripts of the test in the order of the master file, each with its runOnChange. */
     private final Map<String, Boolean> listed = new LinkedHashMap<>();
 
+    /** What the master file gives as {@code validChecksum}, by the name of the script. */
+    private final Map<String, String> validChecksums = new LinkedHashMap<>();
+
     /** Data source properties ({@code spring.datasource.*}) of a fresh, empty database. */
     protected abstract Map<String, String> newDatabase();
 
@@ -96,6 +99,11 @@ abstract class AbstractGroovyBaseIntegrationTest {
     protected void repeatableScript(String fileName, String content) {
         write(fileName, content);
         this.listed.put(fileName, true);
+    }
+
+    /** Has the master file list the script with this {@code validChecksum}. */
+    protected void validChecksum(String fileName, String checksum) {
+        this.validChecksums.put(fileName, checksum);
     }
 
     /** A script that appends one row to the EVENTS table. */
@@ -158,7 +166,10 @@ abstract class AbstractGroovyBaseIntegrationTest {
     protected String writtenMasterFile() {
         StringBuilder xml = new StringBuilder("<groovybase>\n");
         this.listed.forEach((name, runOnChange) -> xml.append("    <include file=\"").append(name).append('"')
-                .append(runOnChange ? " runOnChange=\"true\"" : "").append("/>\n"));
+                .append(runOnChange ? " runOnChange=\"true\"" : "")
+                .append(this.validChecksums.containsKey(name)
+                        ? " validChecksum=\"" + this.validChecksums.get(name) + "\"" : "")
+                .append("/>\n"));
         write("master.xml", xml.append("</groovybase>\n").toString());
         return masterFile();
     }

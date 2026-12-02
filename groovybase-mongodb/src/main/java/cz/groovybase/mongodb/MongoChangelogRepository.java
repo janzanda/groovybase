@@ -1,6 +1,7 @@
 package cz.groovybase.mongodb;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -89,5 +90,12 @@ public class MongoChangelogRepository implements ChangelogRepository {
         changes.add(Updates.inc("execCount", 1));
         this.collection.updateOne(Filters.eq("_id", entry.scriptId()), Updates.combine(changes),
                 new UpdateOptions().upsert(true));
+    }
+
+    @Override
+    public void delete(Collection<String> scriptIds) {
+        if (!scriptIds.isEmpty()) {
+            this.collection.deleteMany(Filters.in("_id", scriptIds));
+        }
     }
 }

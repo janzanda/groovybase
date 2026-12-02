@@ -1,5 +1,6 @@
 package cz.groovybase.changelog;
 
+import java.util.Collection;
 import java.util.Map;
 
 /**
@@ -36,4 +37,18 @@ public interface ChangelogRepository {
      * scripts that run without a transaction. Must not be called while a script transaction is active.
      */
     void recordInNewTransaction(ChangelogEntry entry);
+
+    /**
+     * Deletes the entries of the given scripts, in a transaction of its own that commits immediately.
+     * Called for entries that have no script any more, and only if the application asked for them to be
+     * removed; never while a script transaction is active.
+     *
+     * <p>A repository that does not implement it leaves such entries where they are.
+     *
+     * @param scriptIds identities of the entries to delete; one that has no entry is ignored
+     * @throws UnsupportedOperationException if this repository cannot delete entries
+     */
+    default void delete(Collection<String> scriptIds) {
+        throw new UnsupportedOperationException(getClass().getName() + " cannot delete changelog entries");
+    }
 }

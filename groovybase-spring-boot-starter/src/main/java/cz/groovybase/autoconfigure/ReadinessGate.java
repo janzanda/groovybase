@@ -9,6 +9,8 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationListener;
 import org.springframework.core.Ordered;
 
+import cz.groovybase.Internal;
+
 /**
  * Keeps the readiness state at {@link ReadinessState#REFUSING_TRAFFIC} while the gate is closed.
  *
@@ -22,6 +24,7 @@ import org.springframework.core.Ordered;
  * precedence and this bean is created after {@link ApplicationAvailability} because it depends on it;
  * {@code ReadinessIntegrationTest} verifies the resulting state through a real application start.
  */
+@Internal
 public class ReadinessGate implements ApplicationListener<AvailabilityChangeEvent<?>>, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(ReadinessGate.class);

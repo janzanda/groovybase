@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.BeanFactoryUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationContext;
@@ -14,8 +15,10 @@ import org.springframework.context.event.GenericApplicationListener;
 import org.springframework.core.Ordered;
 import org.springframework.core.ResolvableType;
 
+import cz.groovybase.Internal;
 import cz.groovybase.runner.GroovyBaseRunner;
 import cz.groovybase.runner.MigrationResult;
+import cz.groovybase.targets.MigrationTargetProvider;
 
 /**
  * Starts the run when the application is ready (or when the configured event arrives) and turns its
@@ -23,6 +26,7 @@ import cz.groovybase.runner.MigrationResult;
  *
  * <p>The run is started once per application context, whichever mode is active.
  */
+@Internal
 public class GroovyBaseTrigger implements GenericApplicationListener {
 
     private static final Logger log = LoggerFactory.getLogger(GroovyBaseTrigger.class);
@@ -87,6 +91,7 @@ public class GroovyBaseTrigger implements GenericApplicationListener {
             return;
         }
         GroovyBaseRunner runner = this.runner.getObject();
+        requireRunnerOfTheTargets(runner);
         if (this.mode == GroovyBaseMode.RUN_ONCE) {
             runOnce(runner);
         }
@@ -98,6 +103,32 @@ public class GroovyBaseTrigger implements GenericApplicationListener {
             thread.setDaemon(true);
             thread.start();
         }
+    }
+
+    /**
+     * A {@link MigrationTargetProvider} bean is put to use by the runner groovybase creates. A runner the
+     * application declares takes the place of that one. If it was created without the provider, it would
+     * run the scripts once, wherever the data source of the application leads, and the targets would be
+     * left out without a word.
+     */
+    private void requireRunnerOfTheTargets(GroovyBaseRunner runner) {
+        if (runner.hasTargets()) {
+            return;
+        }
+        String[] providers = beanNames(MigrationTargetProvider.class);
+        if (providers.length > 0) {
+            throw new IllegalStateException("The application has a MigrationTargetProvider bean ("
+                    + String.join(", ", providers) + "), but the GroovyBaseRunner bean ("
+                    + String.join(", ", beanNames(GroovyBaseRunner.class))
+                    + ") was created without it, so the scripts would not be run on the targets. groovybase gives"
+                    + " the provider to the runner it creates itself. Remove the GroovyBaseRunner bean of the"
+                    + " application, or create it with the constructor that takes a MigrationTargetProvider.");
+        }
+    }
+
+    /** Names of the beans of a type, in this context and in its parents. */
+    private String[] beanNames(Class<?> type) {
+        return BeanFactoryUtils.beanNamesForTypeIncludingAncestors(this.context, type, true, false);
     }
 
     private void runOnce(GroovyBaseRunner runner) {

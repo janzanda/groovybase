@@ -77,6 +77,18 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
     }
 
     @Test
+    void scriptOfAnApplicationSeesTheLockOfTheRun() {
+        script("one.groovy", """
+                lock.ensureHeld()
+                jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', 'held=' + lock.isValid())
+                """);
+
+        ConfigurableApplicationContext context = start();
+
+        assertThat(events(context)).containsExactly("held=true");
+    }
+
+    @Test
     void exitHandlerThatThrowsFailsTheStartupInsteadOfEndingTheJvm() {
         script("one.groovy", "throw new IllegalStateException('import failed')");
 
@@ -175,6 +187,18 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
                 .hasMessageContaining("'one' has no file extension");
     }
 
+    /**
+     * The trigger event of this start never arrives, so nobody asks for the runner: the script is refused
+     * while the application context is built.
+     */
+    @Test
+    void scriptInALanguageNoExecutorRunsFailsTheStartup() {
+        script("one.kts", "println(1)\n");
+
+        assertThatThrownBy(() -> start("groovybase.trigger-event=cz.groovybase.testapp.DataLoadedEvent"))
+                .hasRootCauseInstanceOf(ScriptValidationException.class).rootCause().hasMessageContaining(".kts");
+    }
+
     @Test
     void scriptWithUnknownDirectiveFailsTheStartup() {
         script("one.groovy", "// groovybase: transactinal=false\nprintln 1\n");
@@ -215,8 +239,8 @@ class ConfigurationIntegrationTest extends AbstractGroovyBaseIntegrationTest {
             metadata = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         for (String property : new String[] { "enabled", "mode", "master-file", "table", "lock-table", "lock-timeout",
-                "lock-ttl", "checksum-mismatch", "block-readiness", "fail-action", "transactional", "trigger-event",
-                "dependencies", "dependencies-timeout", "dependencies-on-timeout" }) {
+                "lock-ttl", "checksum-mismatch", "orphaned-entries", "block-readiness", "fail-action", "transactional",
+                "trigger-event", "dependencies", "dependencies-timeout", "dependencies-on-timeout" }) {
             assertThat(metadata).contains("\"name\": \"groovybase." + property + "\"");
         }
         assertThat(metadata).doesNotContain("groovybase.locations").doesNotContain("groovybase.external-dir");

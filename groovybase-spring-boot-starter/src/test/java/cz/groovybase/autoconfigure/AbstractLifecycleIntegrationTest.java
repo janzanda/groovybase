@@ -198,6 +198,23 @@ abstract class AbstractLifecycleIntegrationTest extends AbstractGroovyBaseIntegr
     }
 
     @Test
+    void changelogEntryOfAScriptThatIsNoLongerListedIsKeptUntilItsDeletionIsAskedFor() {
+        eventScript("one.groovy", "one");
+        eventScript("two.groovy", "two");
+        start().close();
+        deleteScript("two.groovy");
+
+        ConfigurableApplicationContext kept = start();
+        assertThat(changelogIds(kept)).containsExactly("P:one.groovy", "P:two.groovy");
+        kept.close();
+
+        ConfigurableApplicationContext cleaned = start("groovybase.orphaned-entries=delete");
+        assertThat(state(cleaned).phase()).isEqualTo(MigrationPhase.SUCCEEDED);
+        assertThat(changelogIds(cleaned)).containsExactly("P:one.groovy");
+        assertThat(events(cleaned)).containsExactly("one", "two");
+    }
+
+    @Test
     void scriptWithoutTransactionKeepsItsWorkWhenItFails() {
         script("external.groovy", """
                 // groovybase: transactional=false

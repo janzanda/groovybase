@@ -5,6 +5,8 @@ import java.util.Locale;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 
+import cz.groovybase.Internal;
+
 /**
  * The databases groovybase knows the column types of.
  *
@@ -13,6 +15,7 @@ import org.springframework.jdbc.core.JdbcOperations;
  * its fraction of a second in MySQL. A database that is not recognised gets the standard SQL names
  * ({@link #GENERIC}).
  */
+@Internal
 public enum DatabasePlatform {
 
     /** Standard SQL type names, used for every database that is not recognised. */

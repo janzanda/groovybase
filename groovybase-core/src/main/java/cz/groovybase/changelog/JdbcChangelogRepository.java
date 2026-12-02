@@ -1,10 +1,15 @@
 package cz.groovybase.changelog;
 
 import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import javax.sql.DataSource;
 
@@ -114,16 +119,30 @@ public class JdbcChangelogRepository implements ChangelogRepository {
         return this.bookkeeping.execute(status -> {
             Map<String, ChangelogEntry> entries = new LinkedHashMap<>();
             this.jdbc.query("SELECT " + COLUMNS + " FROM " + this.table, rs -> {
-                String error = rs.getString("ERROR_MESSAGE");
-                ChangelogEntry entry = new ChangelogEntry(rs.getString("SCRIPT_ID"),
-                        ScriptType.valueOf(rs.getString("SCRIPT_TYPE")), rs.getString("DESCRIPTION"),
-                        rs.getString("FILE_NAME"), rs.getString("CHECKSUM"),
-                        ExecutionStatus.valueOf(rs.getString("STATUS")), rs.getTimestamp("EXECUTED_AT").toInstant(),
-                        rs.getLong("DURATION_MS"), error, rs.getString("EXECUTED_BY"), rs.getInt("EXEC_COUNT"));
+                ChangelogEntry entry = entry(rs);
                 entries.put(entry.scriptId(), entry);
             });
             return entries;
         });
+    }
+
+    /**
+     * The entry of one script, read in a transaction of its own like {@link #findAll()}. Must not be
+     * called while a script transaction is active.
+     */
+    public Optional<ChangelogEntry> find(String scriptId) {
+        List<ChangelogEntry> found = this.bookkeeping.execute(status -> this.jdbc.query(
+                "SELECT " + COLUMNS + " FROM " + this.table + " WHERE SCRIPT_ID = ?", (rs, row) -> entry(rs),
+                scriptId));
+        return found == null ? Optional.empty() : found.stream().findFirst();
+    }
+
+    private static ChangelogEntry entry(ResultSet rs) throws SQLException {
+        String error = rs.getString("ERROR_MESSAGE");
+        return new ChangelogEntry(rs.getString("SCRIPT_ID"), ScriptType.valueOf(rs.getString("SCRIPT_TYPE")),
+                rs.getString("DESCRIPTION"), rs.getString("FILE_NAME"), rs.getString("CHECKSUM"),
+                ExecutionStatus.valueOf(rs.getString("STATUS")), rs.getTimestamp("EXECUTED_AT").toInstant(),
+                rs.getLong("DURATION_MS"), error, rs.getString("EXECUTED_BY"), rs.getInt("EXEC_COUNT"));
     }
 
     @Override
@@ -160,6 +179,15 @@ public class JdbcChangelogRepository implements ChangelogRepository {
     @Override
     public void recordInNewTransaction(ChangelogEntry entry) {
         this.bookkeeping.executeWithoutResult(status -> record(entry));
+    }
+
+    @Override
+    public void delete(Collection<String> scriptIds) {
+        this.bookkeeping.executeWithoutResult(status -> {
+            for (String scriptId : scriptIds) {
+                this.jdbc.update("DELETE FROM " + this.table + " WHERE SCRIPT_ID = ?", scriptId);
+            }
+        });
     }
 
     private record Database(String productName, String url) {

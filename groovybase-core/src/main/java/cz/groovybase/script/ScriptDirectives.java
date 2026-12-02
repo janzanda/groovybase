@@ -3,6 +3,8 @@ package cz.groovybase.script;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import cz.groovybase.Internal;
+
 /**
  * Per-script settings written as comments in the script header.
  *
@@ -13,6 +15,7 @@ import java.util.regex.Pattern;
  * </ul>
  * An unknown key or value is an error, so that a typo cannot silently change how a script runs.
  */
+@Internal
 public final class ScriptDirectives {
 
     private static final Pattern DIRECTIVE = Pattern.compile("//\\s*groovybase\\s*:(.*)", Pattern.CASE_INSENSITIVE);

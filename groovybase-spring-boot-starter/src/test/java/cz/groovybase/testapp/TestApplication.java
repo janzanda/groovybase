@@ -9,16 +9,21 @@ import javax.sql.DataSource;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.boot.LazyInitializationExcludeFilter;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import cz.groovybase.autoconfigure.ExitHandler;
 import cz.groovybase.autoconfigure.GroovyBaseScriptSupport;
+import cz.groovybase.autoconfigure.GroovyBaseStore;
 import cz.groovybase.autoconfigure.GroovyBaseTrigger;
 import cz.groovybase.changelog.ChangelogRepository;
 import cz.groovybase.dependency.DependencyCheck;
@@ -80,19 +85,68 @@ public class TestApplication {
     InitializingBean earlyEventPublisher(Environment environment, ConfigurableApplicationContext context) {
         return () -> {
             context.publishEvent("an event published while the context is being built");
-            TestHooks hooks = TestHooks.forId(environment.getProperty("test.id", "none"));
-            ConfigurableListableBeanFactory beans = context.getBeanFactory();
-            Map<String, Class<?>> types = Map.of("trigger", GroovyBaseTrigger.class, "runner", GroovyBaseRunner.class,
-                    "script support", GroovyBaseScriptSupport.class, "transaction manager",
-                    PlatformTransactionManager.class, "data source", DataSource.class);
-            types.forEach((label, type) -> {
-                boolean created = false;
-                for (String name : beans.getBeanNamesForType(type, true, false)) {
-                    created |= beans.containsSingleton(name);
-                }
-                hooks.record(label + " created=" + created);
-            });
+            recordCreated(TestHooks.forId(environment.getProperty("test.id", "none")), context, "");
         };
+    }
+
+    /**
+     * Tells the test which beans exist when the trigger event arrives, before the trigger of groovybase
+     * gets it ({@code test.before-trigger-probe=true}).
+     */
+    @Bean
+    @ConditionalOnProperty(name = "test.before-trigger-probe", havingValue = "true")
+    BeforeTheTrigger beforeTheTriggerProbe(Environment environment, ConfigurableApplicationContext context) {
+        return new BeforeTheTrigger(TestHooks.forId(environment.getProperty("test.id", "none")), context);
+    }
+
+    /**
+     * For a start with {@code spring.main.lazy-initialization=true}: leaves the beans of groovybase, and
+     * the probes above, as eager as they are declared ({@code test.only-groovybase-eager=true}). Every
+     * other bean is then created only when somebody asks for it, so whatever exists before the trigger
+     * event is there because groovybase asked for it.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "test.only-groovybase-eager", havingValue = "true")
+    static LazyInitializationExcludeFilter groovyBaseBeansKeepTheirOwnLaziness() {
+        return (beanName, beanDefinition, beanType) -> beanName.toLowerCase().contains("groovybase")
+                || beanName.equals("earlyEventPublisher") || beanName.equals("beforeTheTriggerProbe");
+    }
+
+    private static void recordCreated(TestHooks hooks, ConfigurableApplicationContext context, String prefix) {
+        ConfigurableListableBeanFactory beans = context.getBeanFactory();
+        Map<String, Class<?>> types = Map.of("trigger", GroovyBaseTrigger.class, "runner", GroovyBaseRunner.class,
+                "store", GroovyBaseStore.class, "script support", GroovyBaseScriptSupport.class,
+                "transaction manager", PlatformTransactionManager.class, "data source", DataSource.class);
+        types.forEach((label, type) -> {
+            boolean created = false;
+            for (String name : beans.getBeanNamesForType(type, true, false)) {
+                created |= beans.containsSingleton(name);
+            }
+            hooks.record(prefix + label + " created=" + created);
+        });
+    }
+
+    /** Gets the trigger event before the trigger of groovybase, which comes last. */
+    static final class BeforeTheTrigger implements ApplicationListener<ApplicationReadyEvent>, Ordered {
+
+        private final TestHooks hooks;
+
+        private final ConfigurableApplicationContext context;
+
+        BeforeTheTrigger(TestHooks hooks, ConfigurableApplicationContext context) {
+            this.hooks = hooks;
+            this.context = context;
+        }
+
+        @Override
+        public void onApplicationEvent(ApplicationReadyEvent event) {
+            recordCreated(this.hooks, this.context, "before the trigger event: ");
+        }
+
+        @Override
+        public int getOrder() {
+            return Ordered.HIGHEST_PRECEDENCE;
+        }
     }
 
     /**

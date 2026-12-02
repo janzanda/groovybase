@@ -85,7 +85,9 @@ starts.
 2. Readiness is held back: the application reports `REFUSING_TRAFFIC` until the scripts have finished.
 
 Your schema migration (Liquibase, Flyway, `spring.sql.init`, Hibernate) runs in this phase as it always
-did. groovybase does not touch the database yet.
+did. groovybase does not touch the database yet. It does not ask the application for its `DataSource`
+or its transaction manager either: those are looked up when the scripts are about to run, so
+groovybase is never the reason why one of them is created early.
 
 **After the application has started** (`ApplicationReadyEvent`: every bean exists, the web server is
 up, `Started MyApplication in 2.1 seconds` is in the log)
@@ -175,6 +177,12 @@ Use the version that matches your Spring Boot: each line is compiled against its
 the other combinations are not tested. This README describes the line for Spring Boot 4; the README
 on the branch `spring-boot-3` describes the line for Spring Boot 3, including the one point in which
 it behaves differently (H2 as the local store).
+
+A change is made on `main` and ported to `spring-boot-3`, so both lines have the same features and
+fixes. [CHANGELOG.md](CHANGELOG.md) lists the changes release by release and says so where a change is
+in one line only. A check on the branch `spring-boot-3` (`.github/scripts/check-ports.sh`, run by its
+CI workflow and once a week by the one of `main`) fails while a commit of `main` has no counterpart
+there.
 
 ## Tutorial: adding groovybase to an application
 
@@ -373,8 +381,9 @@ refuses to start, because what the changelog says was executed is no longer what
 ERROR cz.groovybase.runner.GroovyBaseRunner : groovybase failed after 31 ms (VALIDATION): Already executed script was
       modified: init-roles.groovy (executed 2026-11-30T11:43:37.343850Z as init-roles.groovy with checksum
       4e11...b980, now e3a4...6a85). A script that has been executed must not change, unless the master file gives
-      it runOnChange="true"; put the change into a new script, or set groovybase.checksum-mismatch=warn to
-      tolerate it.
+      it runOnChange="true"; put the change into a new script. If the script had to be repaired and is not to be
+      executed again where it has been executed, give it validChecksum="<the checksum it was executed with>" in
+      the master file. groovybase.checksum-mismatch=warn tolerates every modified script.
 ERROR c.g.autoconfigure.GroovyBaseTrigger   : groovybase failed, shutting the application down with exit code 2
       (groovybase.fail-action=exit)
 ```
@@ -382,6 +391,9 @@ ERROR c.g.autoconfigure.GroovyBaseTrigger   : groovybase failed, shutting the ap
 Restore the file and put the change into a new script. Scripts with `runOnChange="true"` are the
 exception: they are meant to be edited. Do not rename or move an executed script either: its path is
 its identity, so under a new path it is a new script and runs again.
+
+A script that is wrong itself, and has to be put right in its own file, is another matter: see
+[Repairing a script that has been executed](#repairing-a-script-that-has-been-executed).
 
 ### 8. See what a failure looks like
 
@@ -617,27 +629,61 @@ include: `1.0/init-roles.groovy`, `1.0/create-admin.groovy`, `common/refresh-per
   and in the variable `scriptName` a script goes by its path.
 - **Moving or renaming** a script gives it a new identity, so it is executed again, as in Liquibase.
   The record of the old path stays in the changelog and is mentioned in the log at every start
-  (`… changelog entry has no script any more`).
+  (`… changelog entry has no script any more`) until you have it removed, see
+  [Changelog entries without a script](#changelog-entries-without-a-script).
 
 **Once, or on every change**
 
 - A script is executed once and must not change afterwards.
 - With `runOnChange="true"` it is executed again whenever its content changes.
+- With `validChecksum="…"` a script that is executed once, and had to be repaired after it was
+  executed, names the checksums of its earlier contents. Where one of those was executed, the script
+  is left alone, see
+  [Repairing a script that has been executed](#repairing-a-script-that-has-been-executed).
 
 **Strict.** The application does not start if a master file you configured does not exist, or if a
 master file is not well-formed XML, has a document type, an unknown element or an unknown attribute,
 lists a file that does not exist or the same file twice, lists a script without a file extension or
-with one no script language is registered for, or if master files include each other.
+with one no script language is registered for, gives a script a `validChecksum` that is not a checksum,
+or if master files include each other.
+
+**Scripts outside the application artifact**
+
+The master file does not have to be inside the jar. With
+
+```properties
+groovybase.master-file=file:/etc/myapp/groovybase/master.xml
+```
+
+it is read from the file system, and the scripts it lists without a prefix are read from its
+directory:
+
+```
+/etc/myapp/groovybase/
+├── master.xml
+├── fix-tenant-42.groovy
+└── load-demo-data.groovy
+```
+
+This is how scripts that belong to one environment are run, and how a script is tried without building
+the application again. There is no setting for a directory of scripts: the master file is the only
+source of scripts, and where it lies decides where they are read from.
+
+- The identity of such a script is still its path relative to the master file
+  (`fix-tenant-42.groovy`), so it does not change when the directory is mounted somewhere else.
+- Whoever can write to that directory runs code in your application. Read [Security](#security) first.
 
 ### Variables available in a script
 
 | Variable | Type | Meaning |
 |---|---|---|
 | `ctx` | `ApplicationContext` | The application context: `ctx.getBean(MyService)` |
-| `log` | `org.slf4j.Logger` | Logger named `groovybase.script.` plus the path of the script without its extension, dots replaced by `_`: `groovybase.script.1_0/init-roles` |
+| `log` | `org.slf4j.Logger` | Logger named `groovybase.script.` plus the path of the script without its extension. The directories of the path are levels of the logger name, and a dot inside a name becomes `_`: `1.0/init-roles.groovy` logs as `groovybase.script.1_0.init-roles`, so a log level for `groovybase.script.1_0` applies to all scripts of that directory |
 | `env` | `Environment` | `env.getProperty('app.tenant')` |
 | `jdbc` | `JdbcTemplate` | The application's `JdbcTemplate`. Not defined if the application has no `DataSource` |
 | `tx` | `TransactionTemplate` | For scripts that manage transactions themselves. Not defined if the application has no transaction manager |
+| `lock` | `ScriptLock` | The lock of the run: `lock.ensureHeld()` throws once it is lost. Meant for scripts that commit their work in steps, see [Stopping when the lock is lost](#stopping-when-the-lock-is-lost) |
+| `target` | `MigrationTarget` | The database the script is being run on, in an application with [several databases](#several-databases): `target.name()`. Not defined otherwise |
 | `scriptName` | `String` | Path of the script, as the master files spell it out |
 
 Scripts are compiled against the application class loader, so they can `import` any class of the
@@ -670,7 +716,8 @@ On every run the scripts are compared with the changelog:
 | any | no entry | executed |
 | any | `FAILED` | executed again, whether or not it was changed |
 | any | `SUCCESS`, same checksum | skipped |
-| executed once | `SUCCESS`, different checksum | error (`groovybase.checksum-mismatch=fail`, default) or a warning (`warn`); never executed again |
+| executed once | `SUCCESS`, a different checksum that its `validChecksum` lists | skipped, see [Repairing a script that has been executed](#repairing-a-script-that-has-been-executed) |
+| executed once | `SUCCESS`, any other checksum | error (`groovybase.checksum-mismatch=fail`, default) or a warning (`warn`); never executed again |
 | `runOnChange="true"` | `SUCCESS`, different checksum | executed again |
 
 Order: the one the [master file](#master-file) lists.
@@ -683,9 +730,85 @@ Further rules:
 - **Out of order.** A new script that is listed before an already executed one is executed, with a
   warning in the log. This matches Liquibase, not Flyway.
 - **Removed scripts.** A changelog entry whose script is no longer listed is reported at `INFO` level
-  and otherwise ignored.
+  at every start and otherwise ignored, see
+  [Changelog entries without a script](#changelog-entries-without-a-script).
 - **`checksum-mismatch=warn`** keeps the changelog as it is: it still records the checksum that was
   really executed, so the warning is repeated on every start.
+
+### Repairing a script that has been executed
+
+A script that has been executed must not change. Now and then one has to, all the same: it turns out
+to be wrong for data it had not met before, and what has to be put right is the script itself. With
+[several databases](#several-databases) this is the usual way of things, because a script that fails
+on one database has been executed on the ones before it.
+
+Repair the script, and say in the master file which earlier content of it is as good as the repaired
+one, by the checksum that content was executed with:
+
+```xml
+<include file="1.0/init-roles.groovy"
+         validChecksum="24faf7050b0c679ae8775518e1622205156baed741c50f6b3849ba6efed30e56"/>
+```
+
+| Changelog of the database | What happens to the repaired script there |
+|---|---|
+| `SUCCESS` with a checksum that `validChecksum` lists | Nothing. It is not executed again, and its changed content is not an error. The changelog keeps the checksum that was really executed. |
+| `FAILED` | It is executed, as every script whose last execution failed. |
+| no entry | It is executed, as every new script. |
+| `SUCCESS` with another checksum | Error or warning, as for every modified script. |
+
+- The checksum is the value of `CHECKSUM` in the changelog. The message about the modified script
+  shows it too: `executed … with checksum …`. `validChecksum` takes it in full, all 64 hexadecimal
+  digits; the log output quoted on this page shortens checksums, the real message does not.
+- Several checksums are separated by commas or white space. A script that was repaired twice lists
+  both earlier checksums if both were executed somewhere.
+- The attribute stays for as long as some database may have the earlier content in its changelog.
+- It does not go with `runOnChange="true"`: such a script is executed again when it changes.
+
+The repaired script is **not executed** where the earlier content succeeded. What the earlier content
+did there stays as it is; if that has to be put right as well, it takes another script.
+`groovybase.checksum-mismatch=warn` is the blunt alternative: it tolerates every modified script, and
+repeats its warning at every start.
+
+### Changelog entries without a script
+
+A changelog entry has no script any more when its script was taken off the master file, or when the
+script was moved or renamed and is a new script under its new path. groovybase keeps such an entry and
+says so at every start:
+
+```
+1 changelog entry has no script any more: [P:1.0/init-roles.groovy]. It stays in the changelog and is reported at every start; groovybase.orphaned-entries=delete removes it.
+```
+
+To have such entries removed, start the application with `groovybase.orphaned-entries=delete`, for
+one start or for good:
+
+```
+java -jar app.jar --groovybase.orphaned-entries=delete
+```
+
+The entries are deleted while the lock is held, before the scripts run, and the log names them:
+
+```
+Deleted 1 changelog entry that had no script any more: [P:1.0/init-roles.groovy]
+```
+
+No SQL is needed, and it works the same in every [store](#where-the-changelog-is-kept). Before you
+use it:
+
+- **A deleted entry is forgotten.** If its script is listed again later, nothing says that it has been
+  executed, and it runs again.
+- **All instances must list the same scripts.** While an older version of the application is still
+  running, or can still be started (a rolling update, a rollback), the scripts that only the older
+  version lists have no script in the new one. Once their entries are deleted, the older version
+  runs them again. Clean up when the older version is gone.
+- **The master file must be the right one.** Entries are compared with the scripts of the configured
+  master file, so with a wrong `groovybase.master-file` every entry looks abandoned. An application
+  that finds no scripts at all deletes nothing.
+- Nothing is deleted when the run ends before it gets to the scripts, for example because a script
+  that has been executed was modified.
+- A `ChangelogRepository` of your own takes part by implementing `delete`. One that does not keeps
+  its entries, and the log says so.
 
 ## Writing idempotent scripts
 
@@ -819,6 +942,42 @@ Two more things:
   [What gets executed](#what-gets-executed). The property is not part of any script and can be
   changed between two starts freely.
 
+### Stopping when the lock is lost
+
+A script that runs in a transaction of groovybase has nothing to do about the lock: if the lock is
+lost while it runs, its transaction is rolled back, see [Running in a cluster](#running-in-a-cluster).
+A script that runs without one and commits its work itself, typically a loop with one transaction per
+tenant or per batch, cannot be taken back, and it is not interrupted either. Left alone it carries on
+to its end, while another instance that has taken the lock over may be doing the same work.
+
+Such a script asks for the lock itself, through the variable `lock`:
+
+```groovy
+// groovybase: transactional=false
+
+tenants.each { tenant ->
+    lock.ensureHeld()                 // do not start the next tenant once the lock is lost
+    tx.executeWithoutResult {
+        migrate(tenant)
+        lock.ensureHeld()             // do not commit a tenant during which the lock was lost
+    }
+}
+```
+
+- `lock.ensureHeld()` returns while this run holds the lock and throws a `LockLostException` once the
+  lock is lost. Between two steps it stops the script before the next step. As the last statement of
+  a transaction of the script it makes that transaction roll back.
+- What the script has committed before stays. The script is **not recorded**, neither as executed nor
+  as failed; no further script is started and the run fails ([exit code](#exit-codes) 5). The script
+  is therefore executed again from its beginning, so its steps must be safe to repeat, see
+  [Writing idempotent scripts](#writing-idempotent-scripts).
+- **Let the exception out.** `lock.isValid()` answers the same question without throwing, for a script
+  that has something to tidy up first. A script that then simply returns has finished as far as
+  groovybase can tell, and is recorded as executed.
+- A script notices the loss only where it asks. Ask at least once per step.
+- If your own `ScriptBindingsFactory` defines a variable called `lock`, that one is what the scripts
+  see.
+
 ## Running in a cluster
 
 Scripts run in **one instance at a time**. Before executing anything an instance takes a lock, which
@@ -839,7 +998,8 @@ is a single row in the lock table (`GB_LOCK`):
   and the run fails ([exit code](#exit-codes) 5).
 - A running script is not interrupted, and only its transaction can be taken back. A script that runs
   [without a transaction](#running-a-script-without-a-transaction) keeps what it did and is recorded
-  as executed; the run fails all the same.
+  as executed; the run fails all the same. Such a script can ask for the lock itself and stop between
+  its steps, see [Stopping when the lock is lost](#stopping-when-the-lock-is-lost).
 - The second check is made just before the commit, it is not part of it. A lock that expires between
   the two is not noticed, which is one more reason to
   [write idempotent scripts](#writing-idempotent-scripts).
@@ -870,6 +1030,11 @@ The changelog and the lock always live together, in one of three places:
 start and the message says what is missing. With `auto`, an application that has several `DataSource`
 beans and none of them `@Primary` does not start either: groovybase does not guess which database is
 meant.
+
+The store is chosen when the scripts are about to run, not while the application context is built. An
+application that starts its scripts with a [`trigger-event`](#properties) of its own is therefore
+running by then: the error goes to the code that published the event, and the application stays not
+ready.
 
 One thing differs between the stores. Only `jdbc` can write the record of a script **in the script's
 own transaction**. With `mongodb` and `local` the record is written right after the script (and its
@@ -1015,6 +1180,116 @@ Know the limits before you rely on it:
 `groovybase.store=local` also works for an application that has a database, if you do not want the
 two tables in it. Scripts keep their `jdbc` variable and their transactions there; only the record is
 written separately.
+
+## Several databases
+
+An application whose data is spread over several databases (one per tenant, per region, per customer)
+usually reaches them through one routing `DataSource`, which picks the database by something it keeps
+for the calling thread. Such an application tells groovybase which databases there are, with one bean:
+
+```java
+@Bean
+MigrationTargetProvider groovyBaseTargets(TenantRegistry tenants, TenantContext context) {
+    return () -> tenants.all().stream()
+            .map(tenant -> MigrationTarget.of(tenant.code(), tenant.dataSource(),
+                    work -> context.runWith(tenant, work)))
+            .toList();
+}
+```
+
+The scripts are then run once for every *target*, one target after another, in the order of the list.
+Nothing else changes in the application: no runner of its own, no lock of its own. A target is:
+
+| Part | What it is |
+|---|---|
+| `name` | What the target is called in the log, the state, the health and the result. Unique, and the same at every start. |
+| `dataSource` | The database of the target **itself**, not the routing data source. The changelog and the lock of the target are tables in it (`groovybase.table`, `groovybase.lock-table`). |
+| the function | Optional. It gets the work groovybase does for the target and runs it with whatever the application needs set up meanwhile: the routing key of the thread, a tenant, a lease. It must run the work exactly once, before it returns. |
+
+Scripts keep using what they always used: `jdbc`, `tx` and the beans of the application. The function
+is what makes those lead to the target. What goes where:
+
+| What | Through |
+|---|---|
+| The lock: taking it, the heartbeat, releasing it | the `dataSource` of the target |
+| The changelog: creating the table, reading it, the record of a failed script, the record of a script [without a transaction](#running-a-script-without-a-transaction), [deleting entries](#changelog-entries-without-a-script) | the `dataSource` of the target |
+| What a script does | the `DataSource` of the application, inside the function |
+| The record of a successful script that ran in a transaction | that transaction, so the `DataSource` of the application |
+
+The heartbeat runs on a thread of its own, which has no routing key. That is why the lock needs a
+data source that leads to the target without one.
+
+The record of a successful script is written by the transaction of the script, so the two commit
+together or not at all, as in an application with one database. Whether that transaction really ran
+on the target is up to the function. groovybase checks it: after the commit it reads the record
+through the `dataSource` of the target. If the record is not there, the script ran somewhere else; the
+target fails (`ERROR`, [exit code](#exit-codes) 6) and the message says so.
+
+One run goes like this:
+
+1. The [dependencies](#waiting-for-dependencies) are waited for, once.
+2. The provider is asked for the targets, once.
+3. For every target: the function is called, and inside it groovybase takes the lock of the target,
+   reads its changelog, runs what is to be run there and releases the lock.
+4. The application becomes [ready](#readiness-and-health) when the last target has finished.
+
+A database that is added to the list later gets every script on the next start. An empty list is a
+successful run that executes nothing, with a warning in the log.
+
+### When a target fails
+
+A target fails for the same reasons a run fails: a script throws, an executed script was modified,
+the lock is held by another instance for too long, the lock is lost. It also fails when its function
+or its `dataSource` throws.
+
+| `groovybase.targets.on-failure` | The targets behind the one that failed |
+|---|---|
+| `stop` (default) | are not run. |
+| `continue` | are run. |
+
+The run fails either way, and `fail-action` and the [exit code](#exit-codes) follow the first target
+that failed. The next start goes through all targets again: the ones that are up to date have nothing
+to do, the one that failed retries its script, the ones that were not run catch up.
+
+A script that failed on one target **has been executed on the targets before it**. If what made it
+fail lies outside the script (the data of that target, a missing dependency), put that right and start
+again. If the script itself has to be repaired, its changed file is a script that was
+[modified after its execution](#7-do-not-edit-a-script-that-has-been-executed) on every target that
+executed it, and the run stops at the first of them. Give the script the checksum it was executed with
+as `validChecksum` in the master file, see
+[Repairing a script that has been executed](#repairing-a-script-that-has-been-executed): the targets
+that executed the earlier content leave the script alone, the target where it failed retries it, and
+the targets behind it get the repaired one.
+
+### State, log and the variable `target`
+
+- `MigrationStateHolder.get()` is the state of the run as a whole, with the scripts of all targets
+  counted together. `MigrationStateHolder.targets()` has the state of every target by its name; a
+  target that was not run is `PENDING`.
+- The health indicator shows the same under the detail `targets`.
+- `MigrationResult.targets()` has the result of every target that was run. In the result of the run
+  as a whole a script is named with its target: `tenant-a: 1.0/init-roles.groovy`.
+- Every line logged while a target is run carries the name of the target in the logging context (MDC)
+  under `groovybase.target`: the lines of groovybase, of the scripts and of the heartbeat of the lock.
+  Add `%X{groovybase.target}` to the log pattern to see it. groovybase also logs a line when it starts
+  a target and one when the target has finished.
+- A script sees its target as the variable `target`: `target.name()`, `target.dataSource()`. The
+  variable is not defined in an application without targets.
+
+### What targets do not do
+
+- The changelog and the lock of a target are always tables in its database. `groovybase.store` must be
+  `auto` or `jdbc`, and an application that also declares a `ChangelogRepository`, a `MigrationLock`
+  or a `GroovyBaseStore` bean does not start.
+- Targets are run one after another, on one thread.
+- The list of targets is read once per run. A database that appears while the application runs gets
+  its scripts on the next start.
+- The scripts and their order are the same for every target. A script that must not do anything on
+  some of them decides that itself, from `target.name()` or from what it finds in the database.
+- An application that declares a `GroovyBaseRunner` bean of its own has to create it with the
+  constructor that takes the `MigrationTargetProvider`. With a runner that was created without the
+  provider the application does not start, because the targets would be left out without a word.
+- Tested with plain JDBC transactions on H2 and PostgreSQL, and with JPA on H2.
 
 ## Waiting for dependencies
 
@@ -1203,6 +1478,9 @@ If Spring Boot Actuator is present, a health indicator named `groovybase` is reg
 | finished | `UP` | `state: ok`, `executedScripts`, `plannedScripts` |
 | skipped (dependencies not available, `skip`) | `UP` | `state: skipped`, `message` |
 | failed | `DOWN` | `state: failed`, `failure`, `failedScript`, `message` |
+
+In an application with [several databases](#several-databases) these are the state and the details
+of the run as a whole, and the detail `targets` has the same details for every target, by its name.
 
 Disable it with `management.health.groovybase.enabled=false`.
 
@@ -1395,6 +1673,8 @@ script file itself, see [Running a script without a transaction](#running-a-scri
 | `lock-timeout` | `5m` | How long to wait for the lock held by another instance. See [Running in a cluster](#running-in-a-cluster). | always |
 | `lock-ttl` | `60s` | After this time without renewal a lock may be taken over. At least 3 s. | always |
 | `checksum-mismatch` | `fail` | `fail` or `warn` when a script that is executed once was modified after its execution. | always |
+| `orphaned-entries` | `keep` | `keep` or `delete` changelog entries that have no script any more. See [Changelog entries without a script](#changelog-entries-without-a-script). | always |
+| `targets.on-failure` | `stop` | `stop` or `continue` with the remaining targets when a target fails. See [Several databases](#several-databases). | applications with a `MigrationTargetProvider` bean |
 | `transactional` | `true` | Whether scripts run in a transaction unless they say otherwise with a [directive](#running-a-script-without-a-transaction). | scripts without a directive |
 | `block-readiness` | `true` | Refuse traffic until the scripts have finished. See [Readiness and health](#readiness-and-health). | mode `auto` |
 | `fail-action` | `exit` | `exit`, `stay-unready`, `exception` or `error` when a run fails. | mode `auto` |
@@ -1471,8 +1751,9 @@ Every bean of the auto-configuration is replaced by declaring a bean of the same
 | `DependencyCheck` | Additional dependency checks (any number of beans). |
 | `ScriptExecutor` | Support for another script language, selected by file extension. Only Groovy is provided. |
 | `ScriptLocator` | Where scripts come from, in place of the master file. It returns them in the order in which they are to run. |
-| `ScriptBindingsFactory` | The variables available to scripts. |
+| `ScriptBindingsFactory` | The variables available to scripts. The variables `lock` and `target` are added to them by groovybase. |
 | `ChangelogRepository`, `MigrationLock` | Storage of the changelog and the lock, see below. |
+| `MigrationTargetProvider` | The databases to run the scripts on, see [Several databases](#several-databases). There is no such bean by default. |
 | `ExitHandler` | How the application is ended (`run-once`, `fail-action=exit`). |
 
 To keep the changelog somewhere groovybase does not support yet (another document store, a key-value
@@ -1488,13 +1769,46 @@ an example of both.
 The module `groovybase-core` has no Spring Boot dependency; `GroovyBaseRunner` can be assembled and
 called by hand.
 
+## Public API and versions
+
+An application may rely on:
+
+- the configuration properties `groovybase.*`, the format of the [master file](#master-file), the
+  header directives and the [variables](#variables-available-in-a-script) of a script, the exit codes
+  of `run-once`, and the names and columns of the tables (collections) of the changelog and the lock;
+- every `public` or `protected` class, method and field in the packages `cz.groovybase` of the three
+  modules, except what carries the annotation `@cz.groovybase.Internal`. The annotation marks what is
+  public only because another package of groovybase uses it; it may change in any release.
+
+The version is `GENERATION.MINOR.PATCH`:
+
+| Part | Raised when | What it means for the application |
+|---|---|---|
+| `GENERATION` | groovybase is built for another generation of Spring Boot | A line of its own, see [Spring Boot 3 and Spring Boot 4](#spring-boot-3-and-spring-boot-4). |
+| `MINOR` | features are added | The only kind of release in which something of the above may change incompatibly. Every such change is listed under "Breaking changes" in [CHANGELOG.md](CHANGELOG.md), with what to do about it. |
+| `PATCH` | something is fixed | Nothing of the above changes incompatibly. |
+
+The first number is taken by the generation of Spring Boot, so a breaking change cannot raise it the
+way semantic versioning does it; it raises the second one.
+
+The build checks the Java part of this. `mvn verify` compares the public classes of every module with
+the last release of the line (with [japicmp](https://siom79.github.io/japicmp/), the property
+`api.baseline` in `pom.xml` is that release) and fails when a class, a method or a field was removed or
+made less accessible, when a signature changed, or when an interface got a new abstract method. A
+breaking change that is made on purpose is named in the `<excludes>` of that check and described in
+`CHANGELOG.md`; the build still fails for any other. Until the first release there is nothing to
+compare with, and the check is switched off (`api.check.skip`).
+
 ## Limitations
 
 - No rollback of scripts and no undo scripts.
 - Groovy only (the script language is behind an interface, other languages are not implemented).
 - The changelog and the lock are stored in a relational database, in MongoDB or in a local H2 or
   SQLite file. The local file is for a single machine.
-- One data source: the application's single (or `@Primary`) `DataSource`.
+- Scripts work with one `DataSource` bean, the application's single (or `@Primary`) one. Several
+  databases are supported where that data source routes to them, as
+  [targets](#several-databases): one after another, with the changelog and the lock in tables of each
+  database, and with the same scripts for all of them.
 - A [master file](#master-file) names every script: there is no wildcard and no include of a whole
   directory.
 - A script is identified by its path, so it cannot be renamed or moved without being executed again.
@@ -1514,6 +1828,11 @@ use Testcontainers and are skipped when Docker is not available; the tests again
 SQLite always run.
 
 `mvn -Pgroovy4 clean install` runs everything against Groovy 4.
+
+The workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds every push and pull
+request with Docker available, and fails when a test was skipped
+([`.github/scripts/require-no-skipped-tests.sh`](.github/scripts/require-no-skipped-tests.sh)), so the
+tests against the databases cannot be left out unnoticed.
 
 | Module | Content |
 |---|---|

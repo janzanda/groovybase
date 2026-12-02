@@ -5,6 +5,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
+import cz.groovybase.Internal;
+
 /**
  * SHA-256 checksum of normalized script content.
  *
@@ -13,6 +15,7 @@ import java.util.HexFormat;
  * and trailing whitespace at the very end of the file is ignored. Nothing else is touched, so any
  * change to the code itself (including whitespace inside it) changes the checksum.
  */
+@Internal
 public final class Checksums {
 
     private Checksums() {

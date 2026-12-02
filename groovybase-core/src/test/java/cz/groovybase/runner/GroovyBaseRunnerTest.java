@@ -27,6 +27,7 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import cz.groovybase.changelog.ChangelogEntry;
+import cz.groovybase.changelog.ChangelogRepository;
 import cz.groovybase.changelog.ExecutionStatus;
 import cz.groovybase.changelog.JdbcChangelogRepository;
 import cz.groovybase.dependency.DependencyCheck;
@@ -131,6 +132,11 @@ class GroovyBaseRunnerTest {
         return new RunnerSettings(lockTimeout, checksum, transactional, onTimeout, "test-instance");
     }
 
+    private static RunnerSettings deletingOrphanedEntries() {
+        return new RunnerSettings(Duration.ofSeconds(5), ChecksumMismatchPolicy.FAIL, true,
+                DependencyTimeoutAction.FAIL, "test-instance", OrphanedEntriesAction.DELETE);
+    }
+
     private List<String> events() {
         return this.jdbc.queryForList("SELECT MESSAGE FROM EVENTS ORDER BY ID", String.class);
     }
@@ -200,9 +206,9 @@ class GroovyBaseRunnerTest {
         assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
         assertThat(result.executedScripts()).containsExactly("1.0/init.groovy", "common/refresh.groovy",
                 "1.1/init.groovy");
-        assertThat(events()).containsExactly("1.0/init.groovy", "groovybase.script.1_0/init",
-                "common/refresh.groovy", "groovybase.script.common/refresh", "1.1/init.groovy",
-                "groovybase.script.1_1/init");
+        assertThat(events()).containsExactly("1.0/init.groovy", "groovybase.script.1_0.init",
+                "common/refresh.groovy", "groovybase.script.common.refresh", "1.1/init.groovy",
+                "groovybase.script.1_1.init");
         Map<String, ChangelogEntry> entries = this.changelog.findAll();
         assertThat(entries).containsOnlyKeys("P:1.0/init.groovy", "P:common/refresh.groovy", "P:1.1/init.groovy");
         ChangelogEntry entry = entries.get("P:1.0/init.groovy");
@@ -408,6 +414,25 @@ class GroovyBaseRunnerTest {
     }
 
     @Test
+    void repairedScriptIsNotExecutedAgainWhereTheChecksumItWasExecutedWithIsValid() {
+        MigrationScript original = event("a.groovy", "one");
+        runner(original).run();
+        MigrationScript repaired = event("a.groovy", "one repaired").withValidChecksums(List.of(original.checksum()));
+
+        MigrationResult result = runner(repaired, event("b.groovy", "two")).run();
+        MigrationResult again = runner(repaired, event("b.groovy", "two")).run();
+
+        assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
+        assertThat(result.executedScripts()).containsExactly("b.groovy");
+        assertThat(again.isSuccess()).as(String.valueOf(again.message())).isTrue();
+        assertThat(again.executedScripts()).isEmpty();
+        assertThat(events()).containsExactly("one", "two");
+        // the changelog keeps the checksum that was really executed
+        assertThat(this.changelog.findAll().get("P:a.groovy").checksum()).isEqualTo(original.checksum());
+        assertThat(this.changelog.findAll().get("P:a.groovy").execCount()).isEqualTo(1);
+    }
+
+    @Test
     void modifiedExecutedScriptIsToleratedWithPolicyWarn() {
         MigrationScript original = event("a.groovy", "one");
         runner(original).run();
@@ -453,6 +478,118 @@ class GroovyBaseRunnerTest {
     }
 
     @Test
+    void changelogEntryWithoutAScriptIsKeptAndMentionedAtEveryRun() {
+        runner(event("a.groovy", "one"), event("gone.groovy", "two")).run();
+
+        try (CapturedLog log = new CapturedLog(GroovyBaseRunner.class)) {
+            MigrationResult first = runner(event("a.groovy", "one")).run();
+            MigrationResult second = runner(event("a.groovy", "one")).run();
+
+            assertThat(first.isSuccess()).isTrue();
+            assertThat(second.isSuccess()).isTrue();
+            assertThat(log.messagesAbout("no script any more")).hasSize(2).allSatisfy(message -> assertThat(message)
+                    .startsWith("1 changelog entry has no script any more: [P:gone.groovy].")
+                    .contains("groovybase.orphaned-entries=delete"));
+        }
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy", "P:gone.groovy");
+    }
+
+    @Test
+    void changelogEntriesWithoutAScriptAreDeletedWhenTheSettingsSaySo() {
+        runner(event("a.groovy", "one"), event("gone.groovy", "two"), event("moved.groovy", "three")).run();
+        RunnerSettings deleting = deletingOrphanedEntries();
+
+        try (CapturedLog log = new CapturedLog(GroovyBaseRunner.class)) {
+            MigrationResult first = runner(deleting, NO_DEPENDENCIES, jdbcLock("x"), event("a.groovy", "one")).run();
+            MigrationResult second = runner(deleting, NO_DEPENDENCIES, jdbcLock("x"), event("a.groovy", "one")).run();
+
+            assertThat(first.isSuccess()).as(String.valueOf(first.message())).isTrue();
+            assertThat(second.isSuccess()).isTrue();
+            assertThat(log.messagesAbout("no script any more")).containsExactly(
+                    "Deleted 2 changelog entries that had no script any more: [P:gone.groovy, P:moved.groovy]");
+        }
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy");
+        assertThat(events()).containsExactly("one", "two", "three");
+    }
+
+    /** The other side of deleting an entry: nothing says any more that its script was executed. */
+    @Test
+    void scriptWhoseEntryWasDeletedRunsAgainWhenItIsListedAgain() {
+        runner(event("a.groovy", "one"), event("gone.groovy", "two")).run();
+        runner(deletingOrphanedEntries(), NO_DEPENDENCIES, jdbcLock("x"), event("a.groovy", "one")).run();
+
+        MigrationResult result = runner(event("a.groovy", "one"), event("gone.groovy", "two")).run();
+
+        assertThat(result.executedScripts()).containsExactly("gone.groovy");
+        assertThat(events()).containsExactly("one", "two", "two");
+    }
+
+    @Test
+    void nothingIsDeletedWhenTheRunFailsBeforeItGetsToTheScripts() {
+        runner(event("a.groovy", "one"), event("gone.groovy", "two")).run();
+
+        MigrationResult result = runner(deletingOrphanedEntries(), NO_DEPENDENCIES, jdbcLock("x"),
+                event("a.groovy", "changed after its execution")).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.VALIDATION);
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy", "P:gone.groovy");
+    }
+
+    /** No scripts at all is what a wrong master file looks like, so it does not empty the changelog. */
+    @Test
+    void runWithoutAnyScriptDeletesNothing() {
+        runner(event("a.groovy", "one")).run();
+
+        MigrationResult result = runner(deletingOrphanedEntries(), NO_DEPENDENCIES, jdbcLock("x")).run();
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy");
+    }
+
+    @Test
+    void changelogThatCannotDeleteKeepsItsEntriesAndTheRunGoesOn() {
+        runner(event("gone.groovy", "one")).run();
+        ChangelogRepository cannotDelete = new ChangelogRepository() {
+
+            private final ChangelogRepository delegate = GroovyBaseRunnerTest.this.changelog;
+
+            @Override
+            public void ensureTable() {
+                this.delegate.ensureTable();
+            }
+
+            @Override
+            public Map<String, ChangelogEntry> findAll() {
+                return this.delegate.findAll();
+            }
+
+            @Override
+            public void record(ChangelogEntry entry) {
+                this.delegate.record(entry);
+            }
+
+            @Override
+            public void recordInNewTransaction(ChangelogEntry entry) {
+                this.delegate.recordInNewTransaction(entry);
+            }
+        };
+        GroovyBaseRunner runner = new GroovyBaseRunner(ScriptCatalog.of(List.of(event("a.groovy", "two"))), cannotDelete,
+                jdbcLock("x"), NO_DEPENDENCIES, List.of(new GroovyScriptExecutor()),
+                new DefaultScriptBindingsFactory(this.context, this.jdbc, this.tx), this.tx, deletingOrphanedEntries(),
+                this.stateHolder);
+
+        try (CapturedLog log = new CapturedLog(GroovyBaseRunner.class)) {
+            MigrationResult result = runner.run();
+
+            assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
+            assertThat(result.executedScripts()).containsExactly("a.groovy");
+            assertThat(log.warningsAbout("cannot delete changelog entries")).hasSize(1);
+            assertThat(log.messagesAbout("has no script any more")).hasSize(1);
+        }
+        assertThat(this.changelog.findAll()).containsOnlyKeys("P:a.groovy", "P:gone.groovy");
+    }
+
+    @Test
     void scriptsRunInATransactionUnlessTheySayOtherwise() {
         String probe = """
                 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -482,6 +619,45 @@ class GroovyBaseRunnerTest {
                 script("opt-in.groovy", "// groovybase: transactional=true\n" + probe)).run();
 
         assertThat(events()).containsExactly("default.groovy tx=false", "opt-in.groovy tx=true");
+    }
+
+    /**
+     * What the starter gives the runner in an application that has no transaction manager: settings that
+     * say what the configuration says, and no transactions to run a script in.
+     */
+    @Test
+    void settingsThatAskForATransactionAreNotFollowedWhereThereAreNoTransactions() {
+        List<String> calls = new ArrayList<>();
+        this.changelog = new JdbcChangelogRepository(this.dataSource, CHANGELOG) {
+
+            @Override
+            public void record(ChangelogEntry entry) {
+                calls.add("record");
+                super.record(entry);
+            }
+
+            @Override
+            public void recordInNewTransaction(ChangelogEntry entry) {
+                calls.add("recordInNewTransaction");
+                super.recordInNewTransaction(entry);
+            }
+        };
+        GroovyBaseRunner runner = new GroovyBaseRunner(ScriptCatalog.of(List.of(event("a.groovy", "one"))),
+                this.changelog, jdbcLock("runner"), NO_DEPENDENCIES, List.of(new GroovyScriptExecutor()),
+                new DefaultScriptBindingsFactory(this.context, this.jdbc, null),
+                TransactionOperations.withoutTransaction(), RunnerSettings.defaults(), this.stateHolder);
+
+        try (CapturedLog log = new CapturedLog(GroovyBaseRunner.class)) {
+            MigrationResult result = runner.run();
+
+            assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
+            assertThat(log.messagesAbout("Executing a.groovy")).containsExactly(
+                    "Executing a.groovy (new, no transaction)");
+        }
+        assertThat(events()).containsExactly("one");
+        // the record is not left to a transaction of the script, because there is none
+        assertThat(calls).startsWith("recordInNewTransaction");
+        assertThat(this.changelog.findAll().get("P:a.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
     }
 
     @Test
@@ -726,6 +902,188 @@ class GroovyBaseRunnerTest {
         assertThat(result.executedScripts()).containsExactly("a.groovy");
         assertThat(events()).containsExactly("one");
         assertThat(this.changelog.findAll().get("P:a.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
+    }
+
+    @Test
+    void scriptSeesTheLockOfItsRun() {
+        MigrationResult result = runner(script("a.groovy", """
+                lock.ensureHeld()
+                jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', 'held=' + lock.isValid())
+                """)).run();
+
+        assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
+        assertThat(events()).containsExactly("held=true");
+    }
+
+    /** A script that commits its work step by step asks between the steps. */
+    @Test
+    void scriptWithoutATransactionStopsBetweenItsStepsOnceTheLockIsLost() {
+        AtomicInteger closed = new AtomicInteger();
+        MigrationScript steps = script("a.groovy", """
+                // groovybase: transactional=false
+                ['one', 'two', 'three'].each { step ->
+                    lock.ensureHeld()
+                    tx.executeWithoutResult { jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', step) }
+                    if (step == 'one') {
+                        ctx.getBean('lockSwitch').set(false)
+                    }
+                }
+                """);
+
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES, lockWithASwitch(closed), steps,
+                event("b.groovy", "never")).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.failedScript()).isNull();
+        assertThat(result.message()).contains("a.groovy").contains("the script stopped")
+                .contains("what it had committed by then was kept");
+        assertThat(result.executedScripts()).isEmpty();
+        assertThat(events()).containsExactly("one");
+        assertThat(this.changelog.findAll()).isEmpty();
+        assertThat(closed).hasValue(1);
+    }
+
+    @Test
+    void scriptThatStoppedBecauseTheLockWasLostIsExecutedAgainByTheNextRun() {
+        MigrationScript steps = script("a.groovy", """
+                // groovybase: transactional=false
+                ['one', 'two', 'three'].each { step ->
+                    lock.ensureHeld()
+                    tx.executeWithoutResult { jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', step) }
+                    ctx.getBean('lockSwitch').set(false)
+                }
+                """);
+        runner(RunnerSettings.defaults(), NO_DEPENDENCIES, lockWithASwitch(new AtomicInteger()), steps).run();
+
+        MigrationResult next = runner(steps).run();
+
+        assertThat(next.isSuccess()).as(String.valueOf(next.message())).isTrue();
+        assertThat(next.executedScripts()).containsExactly("a.groovy");
+        assertThat(events()).containsExactly("one", "one", "two", "three");
+        assertThat(this.changelog.findAll().get("P:a.groovy").execCount()).isEqualTo(1);
+    }
+
+    /** Asked as the last statement of a transaction of the script, the lock decides whether it commits. */
+    @Test
+    void transactionOfTheScriptThatEndsWithEnsureHeldIsRolledBackOnceTheLockIsLost() {
+        MigrationScript steps = script("a.groovy", """
+                // groovybase: transactional=false
+                ['one', 'two', 'three'].each { step ->
+                    tx.executeWithoutResult {
+                        jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', step)
+                        if (step == 'two') {
+                            ctx.getBean('lockSwitch').set(false)
+                        }
+                        lock.ensureHeld()
+                    }
+                }
+                """);
+
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES,
+                lockWithASwitch(new AtomicInteger()), steps).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(events()).containsExactly("one");
+        assertThat(this.changelog.findAll()).isEmpty();
+    }
+
+    @Test
+    void transactionalScriptThatAsksForTheLockIsRolledBackOnceItIsLost() {
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES,
+                lockWithASwitch(new AtomicInteger()), script("a.groovy", LOSES_THE_LOCK + """
+                        lock.ensureHeld()
+                        jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', 'two')
+                        """)).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.message()).contains("a.groovy").contains("the script stopped")
+                .contains("Its transaction was rolled back");
+        assertThat(result.executedScripts()).isEmpty();
+        assertThat(events()).isEmpty();
+        assertThat(this.changelog.findAll()).isEmpty();
+    }
+
+    @Test
+    void scriptThatWrapsWhatEnsureHeldThrowsStillEndsTheRunAsOneThatLostItsLock() {
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES,
+                lockWithASwitch(new AtomicInteger()), script("a.groovy", """
+                        // groovybase: transactional=false
+                        ctx.getBean('lockSwitch').set(false)
+                        try {
+                            lock.ensureHeld()
+                        }
+                        catch (RuntimeException ex) {
+                            throw new IllegalStateException('step two failed', ex)
+                        }
+                        """)).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(this.changelog.findAll()).isEmpty();
+    }
+
+    /** Returning is not stopping: the runner cannot tell such a script from one that finished its work. */
+    @Test
+    void scriptWithoutATransactionThatReturnsOnceTheLockIsLostIsRecordedAsExecuted() {
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES,
+                lockWithASwitch(new AtomicInteger()), script("a.groovy", """
+                        // groovybase: transactional=false
+                        for (step in ['one', 'two', 'three']) {
+                            if (!lock.isValid()) {
+                                return
+                            }
+                            jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', step)
+                            ctx.getBean('lockSwitch').set(false)
+                        }
+                        """)).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(result.executedScripts()).containsExactly("a.groovy");
+        assertThat(events()).containsExactly("one");
+        assertThat(this.changelog.findAll().get("P:a.groovy").status()).isEqualTo(ExecutionStatus.SUCCESS);
+    }
+
+    /** The real lock: its renewals fail, so it is lost when its time-to-live is over. */
+    @Test
+    void scriptStopsOnceTheLockCouldNotBeRenewedForItsWholeTimeToLive() {
+        JdbcMigrationLock neverRenewed = new JdbcMigrationLock(this.dataSource, LOCK, "instance-a",
+                Duration.ofMillis(300), Duration.ofMillis(50), Duration.ofMillis(20)) {
+
+            @Override
+            protected boolean renew() {
+                throw new IllegalStateException("the lock table cannot be reached");
+            }
+        };
+
+        MigrationResult result = runner(RunnerSettings.defaults(), NO_DEPENDENCIES, neverRenewed,
+                script("a.groovy", """
+                        // groovybase: transactional=false
+                        20.times { step ->
+                            lock.ensureHeld()
+                            tx.executeWithoutResult {
+                                jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', 'step ' + step)
+                            }
+                            Thread.sleep(100)
+                        }
+                        """)).run();
+
+        assertThat(result.failureKind()).isEqualTo(FailureKind.LOCK_LOST);
+        assertThat(events()).hasSizeBetween(1, 19).startsWith("step 0");
+        assertThat(this.changelog.findAll()).isEmpty();
+    }
+
+    @Test
+    void variableOfTheApplicationThatIsCalledLockIsNotReplaced() {
+        GroovyBaseRunner runner = new GroovyBaseRunner(
+                ScriptCatalog.of(List.of(script("a.groovy",
+                        "jdbc.update('INSERT INTO EVENTS (MESSAGE) VALUES (?)', 'lock=' + lock)"))),
+                this.changelog, jdbcLock("runner"), NO_DEPENDENCIES, List.of(new GroovyScriptExecutor()),
+                script -> Map.of("jdbc", this.jdbc, "lock", "of the application"), this.tx,
+                RunnerSettings.defaults(), this.stateHolder);
+
+        MigrationResult result = runner.run();
+
+        assertThat(result.isSuccess()).as(String.valueOf(result.message())).isTrue();
+        assertThat(events()).containsExactly("lock=of the application");
     }
 
     @Test
